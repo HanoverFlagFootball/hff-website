@@ -187,7 +187,7 @@
         Our season runs for approximately 8 weeks (May to early July), including playoffs. Games and practices are held on Saturdays, mostly mornings, at Rail Lands Leisure Park in Hanover.
       </p>
       <p class="register-details">
-        Registration fees: <strong>U6 – $80</strong> &nbsp; | &nbsp; <strong>Other divisions – $185</strong>.<br>Jersey, flag belt and flags included. Optional apparel is available through the shop.
+        Registration fees: <strong>U6 – $90</strong> &nbsp; | &nbsp; <strong>Other divisions – $195</strong>.<br>Jersey, flag belt and flags included. Optional apparel is available through the shop.
       </p>
 
       <div class="credit-banner" id="creditBanner">
@@ -486,7 +486,7 @@
       const age = 2027 - year - ((month > 7 || (month === 7 && day > 31)) ? 1 : 0);
       if (age < 0 || age >= 18) return null;
       const division = age < 6 ? 'U6' : age < 9 ? 'U9' : age < 12 ? 'U12' : age < 16 ? 'U16' : 'U18';
-      return { age, division, ageGroup: division === 'U6' ? 'U6' : '7plus', fee: division === 'U6' ? 80 : 185 };
+      return { age, division, ageGroup: division === 'U6' ? 'U6' : '7plus', fee: division === 'U6' ? 90 : 195 };
     }
     function updateDivisionDisplay() {
       const dob = document.getElementById('playerDob').value;
