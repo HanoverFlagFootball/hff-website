@@ -69,7 +69,7 @@ function teamArtClass(team){
 }
 
 function renderPortal(year){
- const {playerMap,memberships,coaching,seasons}=portalData;
+ const {playerMap,memberships,coaching,seasons,registrations}=portalData;
  const selected=Number(year);
  let html=`<div class="season-tools"><label for="seasonSelect"><b>Season</b></label><select id="seasonSelect">${seasons.map(y=>`<option value="${y}" ${y===selected?'selected':''}>${y}</option>`).join('')}</select></div><p class="season-note">Showing teams from ${selected}. Player connections and earlier team history are retained.</p>`;
  html+='<h2 class="section-title">Your Players</h2>';
@@ -78,10 +78,11 @@ function renderPortal(year){
   const players=[...playerMap.entries()].map(([id,p])=>{const all=memberships.filter(x=>x.player_id===id&&x.active!==false&&x.hff_teams&&x.hff_teams.active!==false).sort((a,b)=>Number(b.hff_teams.season)-Number(a.hff_teams.season));return {id,p,all,current:seasonTeams(all,selected)}}).sort((a,b)=>Number(Boolean(b.current.length))-Number(Boolean(a.current.length))||String(a.p.last_name).localeCompare(String(b.p.last_name)));
   html+='<section class="players">';
   for(const {id,p,all,current} of players){
-   const primary=current[0];const former=!current.length;const latest=all[0];const previous=all.filter(x=>Number(x.hff_teams.season)!==selected);
+   const primary=current[0];const registered=registrations.some(r=>r.player_id===id&&Number(r.season)===selected);const former=!current.length&&!registered;const latest=all[0];const previous=all.filter(x=>Number(x.hff_teams.season)!==selected);
    const historyId='history-'+id.replace(/[^a-zA-Z0-9_-]/g,'');
-   html+=`<div class="player-card ${former?'former':''}${teamArtClass((primary||latest)?.hff_teams)}"><div class="player-name">${esc(p.first_name)} ${esc(p.last_name||'')}</div>${former?'<div class="former-label">Not on this season’s roster</div>':''}`;
+   html+=`<div class="player-card ${former?'former':''}${teamArtClass((primary||latest)?.hff_teams)}"><div class="player-name">${esc(p.first_name)} ${esc(p.last_name||'')}</div>${registered&&!current.length?'<div class="team-name">Registered · awaiting team assignment</div>':former?'<div class="former-label">Not on this season’s roster</div>':''}`;
    if(current.length){for(const x of current){html+=`<div style="margin-top:10px"><div class="team-name">${esc(x.hff_teams.team_name)}</div><div class="team-meta">${[x.hff_teams.division,x.hff_teams.season].filter(Boolean).map(esc).join(' · ')}${x.jersey_number?' · #'+esc(x.jersey_number):''}</div><a class="history-toggle" href="player.html?player=${encodeURIComponent(id)}&team=${encodeURIComponent(x.hff_teams.id)}">View player →</a></div>`}}
+   else if(registered){html+='<div class="team-meta">House League registration paid. Your team will appear here once assigned.</div>'}
    else if(latest){html+=`<div class="team-meta">Last played ${esc(latest.hff_teams.season)} · ${esc(latest.hff_teams.team_name)} · ${esc(latest.hff_teams.division||'')}</div>`}
    else{html+='<div class="unassigned">No team assignment yet</div>'}
    if(previous.length){html+=`<button class="history-toggle" type="button" data-history="${historyId}" aria-expanded="false">View previous teams (${previous.length})</button><div class="history-list" id="${historyId}" hidden>${previous.map(x=>`<div class="history-item">${teamSummary(x)} — <a href="player.html?player=${encodeURIComponent(id)}&team=${encodeURIComponent(x.hff_teams.id)}">View</a></div>`).join('')}</div>`}
@@ -107,9 +108,15 @@ async function boot(){const {data:{user}}=await sb.auth.getUser();if(!user){loca
  if(serr){$('content').textContent='Your players were found, but coaching assignments could not be loaded: '+serr.message;return}
  const coachStaff=(staffRows||[]).filter(x=>x.role==='coach'||x.role==='assistant_coach');let coaching=[];
  if(coachStaff.length){const coachTeamIds=[...new Set(coachStaff.map(x=>x.team_id).filter(Boolean))];const {data:coachTeams,error:terr}=await sb.from('hff_teams').select('id,season,program,division,gender,team_name,active').in('id',coachTeamIds);if(terr){$('content').textContent='Your coaching assignments were found, but the teams could not be loaded: '+terr.message;return}const teamById=new Map((coachTeams||[]).map(t=>[t.id,t]));coaching=coachStaff.map(s=>({...s,hff_teams:teamById.get(s.team_id)})).filter(x=>x.hff_teams&&x.hff_teams.active!==false)}
- const years=[...memberships.map(x=>x.hff_teams?.season),...coaching.map(x=>x.hff_teams?.season)].filter(x=>Number.isInteger(Number(x))&&Number(x)>2000).map(Number);
+ let registrations=[];
+ if(ids.length){
+  const {data,error}=await sb.from('hff_house_league_registrations').select('player_id,season').in('player_id',ids);
+  if(error){$('content').textContent='Your players were found, but registration history could not be loaded: '+error.message;return}
+  registrations=data||[];
+ }
+ const years=[...memberships.map(x=>x.hff_teams?.season),...coaching.map(x=>x.hff_teams?.season),...registrations.map(x=>x.season)].filter(x=>Number.isInteger(Number(x))&&Number(x)>2000).map(Number);
  const currentYear=new Date().getFullYear();const seasons=[...new Set([...years,currentYear])].sort((a,b)=>b-a);
- portalData={playerMap,memberships,coaching,seasons};renderPortal(seasons[0]);
+ portalData={playerMap,memberships,coaching,seasons,registrations};renderPortal(seasons[0]);
 }
 const BACKEND_URL='https://hff-server.onrender.com';async function authHeaders(){const {data:{session}}=await sb.auth.getSession();return {'Content-Type':'application/json','Authorization':'Bearer '+(session?.access_token||'')}}
 window.findPlayers=async()=>{const el=$('registrationEmail'),out=$('findMsg');const email=(el?.value||'').trim().toLowerCase();if(!email){out.textContent='Enter the registration email.';return}out.textContent='Sending…';try{const r=await fetch(BACKEND_URL+'/guardian-access/request',{method:'POST',headers:await authHeaders(),body:JSON.stringify({registration_email:email})});const j=await r.json();if(!r.ok)throw new Error(j.error||'Unable to send request.');out.textContent='If that email is associated with an HFF family, an approval request has been sent.';el.value=''}catch(e){out.textContent=e.message}}

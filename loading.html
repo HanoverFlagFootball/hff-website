@@ -84,7 +84,7 @@
     }
   </style>
   <link rel="stylesheet" href="site-theme.css?v=20260913">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="seasonal-settings.js?v=24"></script></head>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="seasonal-settings.js?v=24"></script><script src="hff-registration-account.js?v=20261223"></script></head>
 
 <body>
   <div class="top-banner">
@@ -259,9 +259,12 @@
           if (!shopOpen) throw new Error('The League Shop is currently closed.');
         }
 
+        const headers = isHouseLeagueRegistration
+          ? await HFFRegistrationAccount.checkoutHeaders(registrationData)
+          : { 'Content-Type': 'application/json' };
         const res = await fetch(BACKEND_URL + '/create-checkout-session', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify(body)
         });
 
@@ -272,6 +275,10 @@
         const url = out.url || out.checkoutUrl || out.sessionUrl;
         if (!url) throw new Error('No Stripe checkout URL returned.\n\n' + text);
 
+        if (isHouseLeagueRegistration) {
+          sessionStorage.removeItem('HFF_CHECKOUT_PAYLOAD');
+          localStorage.removeItem('HFF_CHECKOUT_PAYLOAD');
+        }
         window.location.href = url;
       } catch (e) {
         showError(

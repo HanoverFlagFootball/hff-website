@@ -28,16 +28,18 @@ async function checkSession(session){
  if(error||!data){$('loginMessage').textContent='This account is not authorized as an HFF administrator.';await sb.auth.signOut();return;}
  currentUser=session.user;$('login').classList.add('hidden');$('app').classList.remove('hidden');await load();
 }
+let houseLeagueRegistrations=[];
 async function load(){
  $('status').textContent='Loading accounts, guardians, coaches and teams…';$('people').textContent='';
  try{
- const [profiles,players,guardians,staff,teams,assignments]=await Promise.all([
+ const [profiles,players,guardians,staff,teams,assignments,registrations]=await Promise.all([
  getAll('hff_profiles','user_id,email,display_name,first_name,last_name'),getAll('hff_players','id,first_name,last_name,birth_date'),
  getAll('hff_player_guardians','id,player_id,user_id,guardian_email,guardian_name,relationship_label'),
  getAll('hff_team_staff','id,team_id,user_id,email,display_name,role,active'),
- getAll('hff_teams','id,season,program,team_name,division,active'),getAll('hff_team_players','id,team_id,player_id,active')]);
+ getAll('hff_teams','id,season,program,team_name,division,active'),getAll('hff_team_players','id,team_id,player_id,active'),getAll('hff_house_league_registrations','player_id,season')]);
+ houseLeagueRegistrations=registrations;
  profilesById=new Map(profiles.map(x=>[x.user_id,x]));playersById=new Map(players.map(x=>[x.id,x]));teamsById=new Map(teams.map(x=>[x.id,x]));
- const years=[...new Set(teams.map(t=>Number(t.season)).filter(Number.isFinite))].sort((a,b)=>b-a);
+ const years=[...new Set([...teams.map(t=>Number(t.season)),...registrations.map(r=>Number(r.season))].filter(Number.isFinite))].sort((a,b)=>b-a);
  if(viewSeason===null)viewSeason=years[0]||new Date().getFullYear();
  const seasonSelect=$('viewSeason');seasonSelect.innerHTML=years.map(y=>`<option value="${y}">${y}</option>`).join('');
  if(!years.includes(viewSeason)){viewSeason=years[0]||new Date().getFullYear();}seasonSelect.value=String(viewSeason);
@@ -72,10 +74,11 @@ function details(p){
   const current=group.teams.filter(a=>Number(a.team?.season)===viewSeason&&a.active&&a.team?.active!==false);
   const past=group.teams.filter(a=>Number(a.team?.season)!==viewSeason||!a.active||a.team?.active===false).sort((a,b)=>Number(b.team?.season||0)-Number(a.team?.season||0));
   const last=[...group.teams].sort((a,b)=>Number(b.team?.season||0)-Number(a.team?.season||0))[0];
-  const summary=current.length?current.map(a=>teamLabel(a.team)).join(' | '):last?'Last played '+last.team.season+' · '+last.team.team_name+' · '+(last.team.division||'No division'):'No team assignment';
+  const registered=houseLeagueRegistrations.some(r=>r.player_id===group.player?.id&&Number(r.season)===viewSeason);
+  const summary=current.length?current.map(a=>teamLabel(a.team)).join(' | '):registered?'House League registration paid · awaiting team assignment':last?'Last played '+last.team.season+' · '+last.team.team_name+' · '+(last.team.division||'No division'):'No team assignment';
   const historyId='history-'+p.key+'-'+idx;
   const removeButtons=group.connections.map(g=>`<button class="btn danger" data-remove-guardian="${esc(g.id)}" data-person="${esc(p.key)}">Remove Access</button>`).join(' ');
-  return `<div style="padding:12px 0;border-bottom:1px solid #e5e7eb"><div class="row"><div><strong>${esc(playerName)}</strong> <span class="player-status ${current.length?'current':'former'}">${current.length?'Current player': 'Former / not on '+viewSeason+' roster'}</span><div class="small">${esc(summary)}</div></div><div>${removeButtons}</div></div>${past.length?`<button type="button" class="btn light history-toggle" data-history="${esc(historyId)}">View previous teams (${past.length})</button><div class="history-list hidden" id="${esc(historyId)}">${past.map(a=>`<div class="small">${esc(teamLabel(a.team))}${a.active?'':' · Inactive assignment'}</div>`).join('')}</div>`:''}</div>`;
+  return `<div style="padding:12px 0;border-bottom:1px solid #e5e7eb"><div class="row"><div><strong>${esc(playerName)}</strong> <span class="player-status ${current.length||registered?'current':'former'}">${current.length?'Current player':registered?'Registered · awaiting team': 'Former / not on '+viewSeason+' roster'}</span><div class="small">${esc(summary)}</div></div><div>${removeButtons}</div></div>${past.length?`<button type="button" class="btn light history-toggle" data-history="${esc(historyId)}">View previous teams (${past.length})</button><div class="history-list hidden" id="${esc(historyId)}">${past.map(a=>`<div class="small">${esc(teamLabel(a.team))}${a.active?'':' · Inactive assignment'}</div>`).join('')}</div>`:''}</div>`;
  }).join(''):'<p class="small">No player connections.</p>';
  const currentStaff=p.staff.filter(s=>Number(s.team?.season)===viewSeason&&s.active&&s.team?.active!==false);
  const olderStaff=p.staff.filter(s=>!currentStaff.includes(s)).sort((a,b)=>Number(b.team?.season||0)-Number(a.team?.season||0));

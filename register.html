@@ -37,6 +37,20 @@
       display: none;
     }
 
+    .registration-account-required #registrationForm { display:none; }
+    .registration-checking .registration-account-gate,
+    .registration-closed .registration-account-gate,
+    .registration-account-gate[hidden], .registration-account-gate [hidden] { display:none !important; }
+    .registration-account-gate { margin:1rem 0 1.5rem; padding:1rem 1.2rem;
+      border:1px solid #ccc; border-radius:.4rem; background:#f5f5f5; color:#111; }
+    .registration-account-gate h2 { margin:0 0 .5rem; font-size:1.1rem; }
+    .registration-account-gate p { margin:.5rem 0; line-height:1.5; }
+    .registration-account-button { display:inline-block; margin:.5rem .5rem 0 0;
+      padding:.65rem .9rem; text-decoration:none; background:#111; color:#fff;
+      border-radius:4px; font-weight:bold; }
+    .registration-account-gate #registrationSwitch { color:#124a83; font-size:.9rem; }
+    #parentEmail[readonly] { background:#eee; color:#333; }
+
     /* SCORES STRIP */
     .scores-strip { width:100%; background:#000; padding:0.35rem 1rem; overflow:hidden; }
     .score-row { display:flex; gap:0.5rem; align-items:stretch; min-height:70px; }
@@ -152,10 +166,11 @@
   </style>
   <link rel="stylesheet" href="site-theme.css?v=20260913">
 </head>
-<body class="registration-checking">
+<body class="registration-checking registration-account-required">
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="seasonal-settings.js?v=24"></script>
+<script src="hff-registration-account.js?v=20261223"></script>
 <script>let REGISTRATION_OPEN=false;</script>
 
   <div class="scores-strip">
@@ -198,6 +213,17 @@
       <div class="closed-message" id="closedMessage" role="status" aria-live="polite">
         Checking registration status...
       </div>
+
+      <section id="registrationAccountGate" class="registration-account-gate" hidden>
+        <h2>My HFF Account</h2>
+        <p id="registrationAccountStatus" role="status" aria-live="polite">Checking your My HFF account…</p>
+        <p>Keep your players connected to one family account for team communications, schedules, league announcements (including weather delays), and registration and shop history as these features become available.</p>
+        <div id="registrationAccountLinks" hidden>
+          <a class="registration-account-button" id="registrationSignIn" href="account.html">Sign In</a>
+          <a class="registration-account-button" id="registrationCreate" href="account.html">Create Account</a>
+        </div>
+        <a id="registrationSwitch" href="account.html" hidden>Use a different account</a>
+      </section>
 
       <form id="registrationForm" novalidate>
         <input type="hidden" id="storeCreditCode" name="storeCreditCode" />
@@ -410,7 +436,7 @@
     }
 
     // Do not display the form until the live setting has been checked.
-    refreshRegistrationStatus();
+    refreshRegistrationStatus().then(open => { if (open) HFFRegistrationAccount.refreshGate(); });
 
     // sponsor rotation
     const sponsorTrack = document.getElementById('sponsorTrack');
@@ -533,6 +559,7 @@
           return;
         }
 
+        if (!await HFFRegistrationAccount.refreshGate()) return;
         const liabilityWaiver = document.getElementById('liabilityWaiver');
         const riskAck = document.getElementById('riskAck');
         const photoConsent = document.getElementById('photoConsent');
@@ -613,7 +640,7 @@
         const checkoutPayload = JSON.stringify({ type: 'registration', data: payload });
 
         sessionStorage.setItem('HFF_CHECKOUT_PAYLOAD', checkoutPayload);
-        localStorage.setItem('HFF_CHECKOUT_PAYLOAD', checkoutPayload);
+        localStorage.removeItem('HFF_CHECKOUT_PAYLOAD'); // Do not keep children's form data across tabs.
 
         window.location.replace('loading.html?v=' + Date.now());
       }, true);

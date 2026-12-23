@@ -141,6 +141,8 @@
   <main class="wrap">
     <div class="card">
 
+      <p id="registrationReturnNotice" class="hidden">Sign in or create a My HFF account to continue your player registration.</p>
+
       <!-- SIGN IN / CREATE ACCOUNT -->
       <div id="signedOut">
 
@@ -236,7 +238,7 @@
         <a
           class="btn"
           style="display:block; text-align:center; text-decoration:none;"
-          href="my-hff.html"
+          id="accountContinueLink" href="my-hff.html"
         >
           Go to My HFF
         </a>
@@ -262,6 +264,24 @@
     const $ = id => document.getElementById(id);
 
     let mode = 'login';
+    const accountParams = new URLSearchParams(location.search);
+    function getReturnPath() {
+      const next = accountParams.get('next');
+      if (!next) return null;
+      const page = next.split('?')[0];
+      if (!['register.html', 'late_register.html'].includes(page)) return null;
+      const destination = new URL(next, location.href);
+      if (destination.origin !== location.origin ||
+          destination.pathname !== new URL(page, location.href).pathname) return null;
+      return page + destination.search;
+    }
+    const returnPath = getReturnPath();
+    const afterSignIn = returnPath || 'my-hff.html';
+    if (returnPath) {
+      $('registrationReturnNotice').classList.remove('hidden');
+      $('accountContinueLink').href = returnPath;
+      $('accountContinueLink').textContent = 'Continue Registration';
+    }
 
 
     // --------------------------------------------------
@@ -523,7 +543,7 @@
 
           await connectAccount(data.user);
 
-          location.href = 'my-hff.html';
+          location.href = afterSignIn;
 
         } else {
 
@@ -561,7 +581,7 @@
 
         await connectAccount(data.user);
 
-        location.href = 'my-hff.html';
+        location.href = afterSignIn;
       }
     };
 
@@ -688,6 +708,7 @@
     // START PAGE
     // --------------------------------------------------
 
+    if (returnPath && accountParams.get('create') === '1') setMode('create');
     refresh();
   </script>
 

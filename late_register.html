@@ -35,6 +35,23 @@
       display: none;
     }
 
+    .registration-account-required #registrationForm { display:none; }
+    .registration-checking .registration-account-gate,
+    .registration-closed .registration-account-gate,
+    .registration-account-gate[hidden], .registration-account-gate [hidden] { display:none !important; }
+    .registration-account-gate { margin:1rem 0 1.5rem; padding:1rem 1.2rem;
+      border:1px solid #ccc; border-radius:.4rem; background:#f5f5f5; color:#111; }
+    .registration-account-gate h2 { margin:0 0 .5rem; font-size:1.1rem; }
+    .registration-account-gate p { margin:.5rem 0; line-height:1.5; }
+    .registration-account-button { display:inline-block; margin:.5rem .5rem 0 0;
+      padding:.65rem .9rem; text-decoration:none; background:#111; color:#fff;
+      border-radius:4px; font-weight:bold; }
+    .registration-account-gate #registrationSwitch { color:#124a83; font-size:.9rem; }
+    #parentEmail[readonly] { background:#eee; color:#333; }
+
+    .registration-checking .closed-message { display:block; }
+    .registration-checking #registrationForm { display:none; }
+
     /* SCORES STRIP */
     .scores-strip { width:100%; background:#000; padding:0.35rem 1rem; overflow:hidden; }
     .score-row { display:flex; gap:0.5rem; align-items:stretch; min-height:70px; }
@@ -160,7 +177,10 @@
   </style>
   <link rel="stylesheet" href="site-theme.css?v=20260913">
 </head>
-<body>
+<body class="registration-checking registration-account-required">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="seasonal-settings.js?v=24"></script>
+  <script src="hff-registration-account.js?v=20261223"></script>
 
   <script>
     const REGISTRATION_OPEN = true;
@@ -214,6 +234,17 @@
       <div class="closed-message" id="closedMessage">
         This registration link is currently unavailable.
       </div>
+
+      <section id="registrationAccountGate" class="registration-account-gate" hidden>
+        <h2>My HFF Account</h2>
+        <p id="registrationAccountStatus" role="status" aria-live="polite">Checking your My HFF account…</p>
+        <p>Keep your players connected to one family account for team communications, schedules, league announcements (including weather delays), and registration and shop history as these features become available.</p>
+        <div id="registrationAccountLinks" hidden>
+          <a class="registration-account-button" id="registrationSignIn" href="account.html">Sign In</a>
+          <a class="registration-account-button" id="registrationCreate" href="account.html">Create Account</a>
+        </div>
+        <a id="registrationSwitch" href="account.html" hidden>Use a different account</a>
+      </section>
 
       <form id="registrationForm" novalidate>
         <input type="hidden" id="storeCreditCode" name="storeCreditCode" />
@@ -399,20 +430,19 @@
 
   <script>
     // registration open/closed toggle + optional access key
-    (function () {
-      const params = new URLSearchParams(window.location.search);
-      const access = params.get('access');
-
-      let allowed = REGISTRATION_OPEN;
-
-      if (REQUIRED_ACCESS_KEY && access !== REQUIRED_ACCESS_KEY) {
-        allowed = false;
-      }
-
-      if (!allowed) {
-        document.body.classList.add('registration-closed');
-      }
-    })();
+    async function refreshLateRegistrationStatus() {
+      document.body.classList.add('registration-checking');
+      const message = document.getElementById('closedMessage');
+      message.textContent = 'Checking registration status…';
+      const access = new URLSearchParams(location.search).get('access');
+      const allowed = REGISTRATION_OPEN && (!REQUIRED_ACCESS_KEY || access === REQUIRED_ACCESS_KEY)
+        && !!window.HFFSeasonal && await HFFSeasonal.get('hff_registration_open');
+      document.body.classList.toggle('registration-closed', !allowed);
+      document.body.classList.remove('registration-checking');
+      message.textContent = 'This registration link is currently unavailable.';
+      return allowed;
+    }
+    refreshLateRegistrationStatus().then(open => { if (open) HFFRegistrationAccount.refreshGate(); });
 
     // sponsor rotation
     const sponsorTrack = document.getElementById('sponsorTrack');
@@ -489,6 +519,14 @@
         e.stopPropagation();
         e.stopImmediatePropagation();
 
+        if (!await refreshLateRegistrationStatus()) return;
+        if (!await HFFRegistrationAccount.refreshGate()) return;
+        const dob = document.getElementById('playerDob').value;
+        const age = 2027 - Number(dob.slice(0,4)) - (dob.slice(5) > '07-31' ? 1 : 0);
+        if (!dob || !Number.isFinite(age) || age < 6 || age >= 18) {
+          alert('This late registration form is for the older youth divisions (ages 6–17 on July 31, 2027).');
+          return;
+        }
         const liabilityWaiver = document.getElementById('liabilityWaiver');
         const riskAck = document.getElementById('riskAck');
         const photoPermission = document.querySelector('input[name="photoPermission"]:checked');
@@ -558,7 +596,7 @@
         const checkoutPayload = JSON.stringify({ type: 'registration', data: payload });
 
         sessionStorage.setItem('HFF_CHECKOUT_PAYLOAD', checkoutPayload);
-        localStorage.setItem('HFF_CHECKOUT_PAYLOAD', checkoutPayload);
+        localStorage.removeItem('HFF_CHECKOUT_PAYLOAD');
 
         window.location.replace('loading.html?v=' + Date.now());
       }, true);
