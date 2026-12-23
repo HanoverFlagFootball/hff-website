@@ -640,6 +640,15 @@
       return str;
     }
 
+    function initialDivision(item) {
+      const registration = item.payload?.registration || {};
+      const flow = String(registration.flow || '').trim().toLowerCase();
+      const program = String(registration.program || '').trim().toLowerCase();
+      if (flow || program === 'rep team' || Number(registration.seasonYear) !== 2027) return '';
+      const division = registration.tentativeDivision;
+      return ['U6', 'U9', 'U12', 'U16', 'U18'].includes(division) ? division : '';
+    }
+
     async function ensureTrackingRows(registrations) {
       const uniqueMap = new Map();
 
@@ -650,7 +659,8 @@
         if (!uniqueMap.has(registration_key)) {
           uniqueMap.set(registration_key, {
             registration_key,
-            order_id: item.id
+            order_id: item.id,
+            division: initialDivision(item)
           });
         }
       });
@@ -739,6 +749,24 @@
         }
 
         trackingMap = new Map((trackingRows || []).map(row => [row.registration_key, row]));
+      }
+
+      // Backfill only blank tracking divisions from the saved 2027 registration.
+      // Never overwrite an existing administrator assignment.
+      for (const item of filteredRegistrations) {
+        const key = buildRegistrationKey(item);
+        const tracking = trackingMap.get(key);
+        const division = initialDivision(item);
+        if (!tracking || !division || String(tracking.division ?? '').trim()) continue;
+        let query = supabase.from("registration_tracking_v1")
+          .update({ division }).eq("registration_key", key);
+        query = tracking.division == null ? query.is("division", null) : query.eq("division", tracking.division);
+        const { data: updated, error } = await query.select("division").maybeSingle();
+        if (error) {
+          showStatus("Could not populate registration division: " + error.message, "error");
+          return;
+        }
+        if (updated) tracking.division = updated.division;
       }
 
       rows = filteredRegistrations.map(item => {
