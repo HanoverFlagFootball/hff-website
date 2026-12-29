@@ -278,3 +278,31 @@ body > .database-container {
   .register-page,.shop-page,.rules-page,.about-page,.standings-page,.schedule-page,.cart-page,.rep-page { padding:14px 10px 28px !important; }
   .register-wrapper,.shop-wrapper,.rules-wrapper,.about-wrapper,.standings-wrapper,.schedule-wrapper,.cart-wrapper,.content-wrapper,.page-wrapper,.form-wrapper,.container { border-radius:3px !important; }
 }
+
+/* Static sponsor footer - 2027.
+   All pages with the existing DC Cab sponsor use this single shared rule.
+   Other sponsor placeholders remain hidden, regardless of rotation order. */
+.sponsor-track:has(> .sponsor-logo > img[src="DC Cab.png"]) {
+  width:100% !important;
+  justify-content:center !important;
+  align-items:center !important;
+  gap:0 !important;
+  transform:none !important;
+  transition:none !important;
+}
+.sponsor-track:has(> .sponsor-logo > img[src="DC Cab.png"]) > .sponsor-logo:not(:has(> img[src="DC Cab.png"])) {
+  display:none !important;
+}
+.sponsor-track > .sponsor-logo:has(> img[src="DC Cab.png"]) {
+  display:block !important;
+  width:min(100%, 260px) !important;
+  height:auto !important;
+  aspect-ratio:534 / 466 !important;
+  flex:0 1 260px !important;
+  margin:0 !important;
+}
+.sponsor-track > .sponsor-logo:has(> img[src="DC Cab.png"]) > img {
+  width:100% !important;
+  height:100% !important;
+  object-fit:contain !important;
+}
