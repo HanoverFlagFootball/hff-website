@@ -302,6 +302,9 @@
       font-size: 0.92rem;
     }
 
+    .roster-select { min-width:175px; }
+    .roster-note { display:block; font-size:.75rem; margin-top:4px; color:#aaa; line-height:1.3; }
+    .roster-warning { color:#f1c466; }
     .editable-input:focus {
       outline: none;
       border-color: #777;
@@ -465,6 +468,9 @@
     <section class="toolbar">
       <div class="toolbar-left">
         <input class="search" id="searchInput" type="text" placeholder="Search player, team, division, jersey size..." />
+        <select id="seasonScope" aria-label="Registration season">
+          <option value="all">All registrations</option>
+        </select>
         <select id="statusFilter">
           <option value="all">All Rows</option>
           <option value="needs-processing">Needs Processing</option>
@@ -536,6 +542,7 @@
 
     const searchInput = document.getElementById("searchInput");
     const statusFilter = document.getElementById("statusFilter");
+    const seasonScope = document.getElementById("seasonScope");
     const bulkAction = document.getElementById("bulkAction");
     const applyBulkBtn = document.getElementById("applyBulkBtn");
     const uploadCsvBtn = document.getElementById("uploadCsvBtn");
@@ -554,6 +561,8 @@
     let sortAsc = false;
     let rows = [];
     let isAuthenticated = false;
+    let rosterTeams = [];
+    let rosterSaving = false;
 
     function showStatus(message, type = "info") {
       statusBanner.textContent = message;
@@ -572,6 +581,7 @@
     function setControlsEnabled(enabled) {
       searchInput.disabled = !enabled;
       statusFilter.disabled = !enabled;
+      seasonScope.disabled = !enabled;
       bulkAction.disabled = !enabled;
       applyBulkBtn.disabled = !enabled;
       uploadCsvBtn.disabled = !enabled;
@@ -649,6 +659,68 @@
       return ['U6', 'U9', 'U12', 'U16', 'U18'].includes(division) ? division : '';
     }
 
+    // The actual roster, not the legacy team-name field, is authoritative.
+    function isCurrentHouseLeague(item) {
+      const reg = item.payload?.registration || {};
+      return Number(reg.seasonYear) === 2027 &&
+        !normalizeName(reg.flow) && normalizeName(reg.program) !== 'rep team';
+    }
+
+    async function readAll(table, columns, filters = q => q) {
+      const out = [];
+      const key = table === 'hff_house_league_registrations' ? 'order_id' : 'id';
+      for (let start = 0; ; start += 1000) {
+        const { data, error } = await filters(supabase.from(table).select(columns))
+          .order(key).range(start, start + 999);
+        if (error) throw new Error(table + ': ' + error.message);
+        out.push(...(data || []));
+        if (!data || data.length < 1000) return out;
+      }
+    }
+
+    function houseTeamsForSeason(season) {
+      return rosterTeams.filter(t => Number(t.season) === Number(season) &&
+        normalizeName(t.program) === 'house' && t.active === true && String(t.division || '').trim())
+        .sort((a,b) => String(a.division).localeCompare(String(b.division), undefined, {numeric:true}) ||
+          String(a.team_name).localeCompare(String(b.team_name)));
+    }
+
+    function rosterOptions(row) {
+      const needsReview = row.rosterWarning && !row.rosterTeamId;
+      let options = needsReview ? '<option value="__review" selected>Review assignment</option>' : '';
+      options += '<option value=""' + (!needsReview && !row.rosterTeamId ? ' selected' : '') + '>Unassigned</option>';
+      for (const t of houseTeamsForSeason(row.season)) {
+        const isCurrent = t.id === row.rosterTeamId;
+        const disabled = row.refunded && !isCurrent ? ' disabled' : '';
+        options += '<option value="' + escapeHtml(t.id) + '"' + (isCurrent ? ' selected' : '') +
+          disabled + '>' + escapeHtml(t.team_name + ' · ' + t.division) + '</option>';
+      }
+      return options;
+    }
+
+    function teamCell(row) {
+      const key = encodeURIComponent(row.registration_key);
+      if (row.playerId) {
+        const warning = row.rosterWarning
+          ? '<span class="roster-note roster-warning">' + escapeHtml(row.rosterWarning) + '</span>' : '';
+        const sync = row.rosterWarning && row.rosterTeamId && !row.refunded && isAuthenticated && !rosterSaving
+          ? `<button class="btn btn-dark" type="button" style="margin-top:4px;padding:4px 8px;font-size:.75rem"
+              onclick="window.assignRosterTeam('${key}', {value:'${escapeHtml(row.rosterTeamId)}'})">Sync tracking</button>` : '';
+        return `<select class="editable-input roster-select" aria-label="Team for ${escapeHtml(row.player_name)}"
+          ${!isAuthenticated || rosterSaving ? 'disabled' : ''}
+          onchange="window.assignRosterTeam('${key}', this)">${rosterOptions(row)}</select>${warning}${sync}`;
+      }
+      if (row.awaitingLinkage) {
+        return '<span class="roster-note roster-warning">My HFF player not linked yet</span>' +
+          (row.team_name ? '<span class="roster-note">Previously entered: ' + escapeHtml(row.team_name) + '</span>' : '');
+      }
+      // Older/non-House registrations retain the original editable text field.
+      return `<input class="editable-input" type="text" value="${escapeHtml(row.team_name)}"
+        ${!isAuthenticated ? "disabled" : ""}
+        onblur="window.saveTextField('${key}', 'team_name', this)"
+        onkeydown="window.handleTextInputKey(event, '${key}', 'team_name', this)" />`;
+    }
+
     async function ensureTrackingRows(registrations) {
       const uniqueMap = new Map();
 
@@ -689,6 +761,20 @@
         rows = [];
         renderTable();
         showStatus("You must sign in to load or save registration changes.", "error");
+        return;
+      }
+
+      // Match the administrator authorization used by Teams Admin.
+      const { data: admin, error: adminError } = await supabase.from('hff_admins')
+        .select('user_id').eq('user_id', sessionData.session.user.id).maybeSingle();
+      if (adminError || !admin) {
+        isAuthenticated = false;
+        setControlsEnabled(false);
+        rows = [];
+        renderTable();
+        loginOverlay.style.display = "flex";
+        loginError.textContent = "This account is not authorized as an HFF administrator.";
+        showStatus("Administrator access is required.", "error");
         return;
       }
 
@@ -769,6 +855,33 @@
         if (updated) tracking.division = updated.division;
       }
 
+      let linkedByOrder, teamsById, membershipsByPlayer;
+      try {
+        const [links, teams] = await Promise.all([
+          readAll('hff_house_league_registrations', 'order_id,player_id,season'),
+          readAll('hff_teams', 'id,season,program,team_name,division,active')
+        ]);
+        rosterTeams = teams;
+        linkedByOrder = new Map(links.map(l => [l.order_id, l]));
+        teamsById = new Map(teams.map(t => [t.id, t]));
+        const ids = [...new Set(links.map(l => l.player_id))];
+        const memberships = [];
+        for (let i = 0; i < ids.length; i += 50) {
+          memberships.push(...await readAll('hff_team_players', 'id,player_id,team_id,active',
+            q => q.in('player_id', ids.slice(i, i + 50)).eq('active', true)));
+        }
+        membershipsByPlayer = new Map();
+        for (const membership of memberships) {
+          if (!membershipsByPlayer.has(membership.player_id)) membershipsByPlayer.set(membership.player_id, []);
+          membershipsByPlayer.get(membership.player_id).push(membership);
+        }
+      } catch (error) {
+        rows = [];
+        renderTable();
+        showStatus("Could not load My HFF team assignments: " + error.message, "error");
+        return;
+      }
+
       rows = filteredRegistrations.map(item => {
         const registration_key = buildRegistrationKey(item);
         const tracking = trackingMap.get(registration_key) || {};
@@ -777,14 +890,34 @@
         const firstName = player.firstName || "";
         const lastName = player.lastName || "";
         const fullName = `${firstName} ${lastName}`.trim() || item.stripe_customer_email || "Unknown";
+        const link = linkedByOrder.get(item.id);
+        const playerTeams = link ? (membershipsByPlayer.get(link.player_id) || [])
+          .map(m => teamsById.get(m.team_id)).filter(t => t &&
+            Number(t.season) === Number(link.season) && normalizeName(t.program) === 'house') : [];
+        const actualTeam = playerTeams.length === 1 && playerTeams[0].active &&
+          String(playerTeams[0].division || '').trim() ? playerTeams[0] : null;
+        let rosterWarning = '';
+        if (link) {
+          if (playerTeams.length > 1) rosterWarning = 'Multiple active memberships. Choose the correct team or Unassigned.';
+          else if (playerTeams.length === 1 && !actualTeam) rosterWarning = 'Inactive or incomplete team. Choose a valid team or Unassigned.';
+          else if (!actualTeam && String(tracking.team_name || '').trim()) rosterWarning = 'Previously entered: ' + tracking.team_name + ' (not on roster)';
+          else if (actualTeam && (normalizeName(tracking.team_name) !== normalizeName(actualTeam.team_name) ||
+              normalizeName(tracking.division) !== normalizeName(actualTeam.division))) rosterWarning = 'Roster and saved tracking differ; roster shown.';
+        }
 
         return {
           registration_key,
           order_id: item.id,
           created_at: item.created_at || "",
           player_name: fullName,
-          team_name: tracking.team_name ?? "",
-          division: tracking.division ?? "",
+          team_name: actualTeam?.team_name ?? tracking.team_name ?? "",
+          division: actualTeam?.division ?? tracking.division ?? "",
+          playerId: link?.player_id || null,
+          season: link?.season || (isCurrentHouseLeague(item) ? 2027 : null),
+          rosterTeamId: actualTeam?.id || null,
+          hasRosterMembership: playerTeams.length > 0,
+          rosterWarning,
+          awaitingLinkage: !link && isCurrentHouseLeague(item),
           jersey_size: (tracking.jersey_size && tracking.jersey_size.trim() !== "") ? tracking.jersey_size : (player.shirtSize || ""),
           processed: tracking.processed ?? false,
           stocked: tracking.stocked ?? false,
@@ -793,8 +926,14 @@
         };
       });
 
+      const previousScope = seasonScope.value || 'all';
+      const availableSeasons = [...new Set(rows.map(r => r.season).filter(Boolean))].sort((a,b) => b-a);
+      seasonScope.innerHTML = '<option value="all">All registrations</option>' +
+        availableSeasons.map(y => '<option value="' + y + '">' + y + ' House League</option>').join('');
+      seasonScope.value = availableSeasons.includes(Number(previousScope)) ? previousScope : 'all';
       renderTable();
       showStatus("Registrations loaded.", "success");
+      return true;
     }
 
     async function handleLogin() {
@@ -857,11 +996,15 @@
 
     window.setSort = setSort;
 
+    function scopedRows() {
+      return seasonScope.value === 'all' ? rows : rows.filter(row => Number(row.season) === Number(seasonScope.value));
+    }
+
     function getFilteredRows() {
       const search = searchInput.value.trim().toLowerCase();
       const filter = statusFilter.value;
 
-      let filtered = rows.filter(row => {
+      let filtered = scopedRows().filter(row => {
         const matchesSearch =
           row.player_name.toLowerCase().includes(search) ||
           row.team_name.toLowerCase().includes(search) ||
@@ -921,22 +1064,14 @@
           </td>
           <td>${formatDate(row.created_at)}</td>
           <td>${escapeHtml(row.player_name)}</td>
-          <td>
-            <input
-              class="editable-input"
-              type="text"
-              value="${escapeHtml(row.team_name)}"
-              ${!isAuthenticated ? "disabled" : ""}
-              onblur="window.saveTextField('${encodeURIComponent(row.registration_key)}', 'team_name', this)"
-              onkeydown="window.handleTextInputKey(event, '${encodeURIComponent(row.registration_key)}', 'team_name', this)"
-            />
-          </td>
+          <td>${teamCell(row)}</td>
           <td>
             <input
               class="editable-input"
               type="text"
               value="${escapeHtml(row.division)}"
-              ${!isAuthenticated ? "disabled" : ""}
+              ${!isAuthenticated || row.hasRosterMembership ? "disabled" : ""}
+              title="${row.hasRosterMembership ? 'Division follows the assigned team. Change the team or unassign first.' : 'Edit division'}"
               onblur="window.saveTextField('${encodeURIComponent(row.registration_key)}', 'division', this)"
               onkeydown="window.handleTextInputKey(event, '${encodeURIComponent(row.registration_key)}', 'division', this)"
             />
@@ -990,29 +1125,70 @@
       }
     }
 
-    async function saveTrackingRow(row) {
-      if (!isAuthenticated) {
-        throw new Error("You must be signed in to save changes.");
-      }
-
-      const payload = {
-        registration_key: row.registration_key,
-        order_id: row.order_id,
-        team_name: row.team_name,
-        division: row.division,
-        jersey_size: row.jersey_size,
-        processed: row.processed,
-        stocked: row.stocked,
-        fulfilled: row.fulfilled,
-        refunded: row.refunded
-      };
-
-      const { error } = await supabase
-        .from("registration_tracking_v1")
-        .upsert(payload, { onConflict: "registration_key" });
-
+    async function saveTrackingRow(row, field = 'flags') {
+      if (!isAuthenticated) throw new Error("Administrator sign-in required.");
+      const payload = field === 'flags'
+        ? { processed: row.processed, stocked: row.stocked, fulfilled: row.fulfilled, refunded: row.refunded }
+        : { [field]: row[field] };
+      const { data, error } = await supabase.from("registration_tracking_v1")
+        .update(payload).eq("registration_key", row.registration_key)
+        .select('registration_key').maybeSingle();
       if (error) throw error;
+      if (!data) throw new Error('Registration tracking row not found or not authorized; refresh the page.');
     }
+
+    async function applyRosterAssignments(updates, successMessage) {
+      if (!isAuthenticated || rosterSaving) return;
+      rosterSaving = true;
+      setControlsEnabled(false);
+      document.querySelectorAll('#tableBody input, #tableBody select, #tableBody button').forEach(el => el.disabled = true);
+      showStatus("Saving team assignments...", "info");
+      let saved = false;
+      try {
+        const { error } = await supabase.rpc('hff_apply_registration_team_assignments', { p_assignments: updates });
+        if (error) throw error;
+        saved = true;
+        rosterSaving = false;
+        if (await loadRows()) showStatus(successMessage, "success");
+      } catch (error) {
+        rosterSaving = false;
+        setControlsEnabled(isAuthenticated);
+        renderTable();
+        showStatus(saved ? "Team assignments were saved, but the page could not refresh. Reload to verify."
+                         : "Team assignments were not saved: " + error.message, "error");
+      } finally {
+        rosterSaving = false;
+      }
+    }
+
+    window.assignRosterTeam = async function(encodedRegistrationKey, select) {
+      const row = rows.find(r => r.registration_key === decodeURIComponent(encodedRegistrationKey));
+      if (!row || !row.playerId || !isAuthenticated || rosterSaving) return;
+      const value = select.value;
+      if (value === '__review') return;
+      const team = value ? houseTeamsForSeason(row.season).find(t => t.id === value) : null;
+      if (value && (!team || row.refunded)) {
+        renderTable();
+        return showStatus("Choose a valid team for a non-refunded registration.", "error");
+      }
+      if (row.hasRosterMembership && !team &&
+          !confirm("Remove this player's House League team assignment for " + row.season + "?")) {
+        renderTable();
+        return;
+      }
+      if (row.hasRosterMembership && team && team.id !== row.rosterTeamId &&
+          !confirm("Move this player to " + team.team_name + " (" + team.division + ")?")) {
+        renderTable();
+        return;
+      }
+      await applyRosterAssignments([{
+        order_id: row.order_id,
+        team_id: team?.id || null,
+        team_name: team?.team_name || '',
+        division: team?.division || row.division
+      }], team ? "Team assigned. My HFF and the registration record have been updated."
+                : "Team assignment removed. The registration and player remain connected.");
+    };
 
     window.handleTextInputKey = async function(event, encodedRegistrationKey, field, input) {
       if (event.key === "Enter") {
@@ -1032,6 +1208,12 @@
         return;
       }
 
+      if (!['team_name','division','jersey_size'].includes(field)) return;
+      if ((field === 'team_name' && (row.playerId || row.awaitingLinkage)) ||
+          (field === 'division' && row.hasRosterMembership)) {
+        renderTable();
+        return;
+      }
       const newValue = input.value.trim();
       if (row[field] === newValue) return;
 
@@ -1042,7 +1224,7 @@
         input.classList.remove("saved");
         input.classList.add("saving");
         showStatus("Saving change...", "info");
-        await saveTrackingRow(row);
+        await saveTrackingRow(row, field);
         input.classList.remove("saving");
         input.classList.add("saved");
         showStatus("Change saved.", "success");
@@ -1172,88 +1354,67 @@
     }
 
     async function handleCsvUpload(file) {
-      if (!isAuthenticated) {
-        showStatus("You must log in to upload CSV changes.", "error");
-        return;
-      }
-
-      const text = await file.text();
-      const lines = text.split(/\r?\n/).filter(line => line.trim());
-
-      if (!lines.length) {
-        showStatus("CSV file is empty.", "error");
-        return;
-      }
+      if (!isAuthenticated || rosterSaving) return;
+      const lines = (await file.text()).split(/\r?\n/).filter(line => line.trim());
+      if (!lines.length) return showStatus("CSV file is empty.", "error");
 
       const updates = [];
-      let matchedCount = 0;
+      const issues = [];
+      const seen = new Set();
       let skippedCount = 0;
 
       lines.forEach((line, index) => {
         const cols = parseCsvLine(line);
-
         const playerName = cols[0] || "";
-        const teamName = cols[1] || "";
-        const division = cols[2] || "";
-
-        if (!playerName) {
-          skippedCount++;
+        const teamName = (cols[1] || "").trim();
+        const division = (cols[2] || "").trim();
+        if (index === 0 && normalizeName(playerName).includes("player") &&
+            normalizeName(teamName).includes("team")) return;
+        if (!playerName) { skippedCount++; return; }
+        if (cols.length < 3) {
+          issues.push("Line " + (index + 1) + ": expected Player Name, Team Name, Division.");
           return;
         }
 
-        if (
-          index === 0 &&
-          normalizeName(playerName).includes("player") &&
-          normalizeName(teamName).includes("team")
-        ) {
-          return;
+        // As before, skip missing or ambiguous player-name matches rather than guessing.
+        const matches = scopedRows().filter(row => normalizeName(row.player_name) === normalizeName(playerName));
+        if (matches.length !== 1) { skippedCount++; return; }
+        const row = matches[0];
+        const prefix = "Line " + (index + 1) + ": ";
+        if (row.awaitingLinkage) { issues.push(prefix + "House League player is not linked to My HFF yet."); return; }
+        const identity = row.playerId ? row.playerId + ':' + row.season : row.order_id;
+        if (seen.has(identity)) { issues.push(prefix + "Duplicate player/registration in CSV."); return; }
+        seen.add(identity);
+
+        let team = null;
+        if (row.playerId && teamName) {
+          if (row.refunded) { issues.push(prefix + "Registration is marked refunded."); return; }
+          const candidates = houseTeamsForSeason(row.season).filter(t =>
+            normalizeName(t.team_name) === normalizeName(teamName) &&
+            (!division || normalizeName(t.division) === normalizeName(division)));
+          if (candidates.length !== 1) {
+            issues.push(prefix + "No unique active team matches " + teamName + " / " + division + " for " + row.season + ".");
+            return;
+          }
+          team = candidates[0];
         }
-
-        const matches = rows.filter(row => normalizeName(row.player_name) === normalizeName(playerName));
-
-        if (matches.length !== 1) {
-          skippedCount++;
-          return;
-        }
-
-        const match = matches[0];
-
-        match.team_name = teamName.trim();
-        match.division = division.trim();
-
         updates.push({
-          registration_key: match.registration_key,
-          order_id: match.order_id,
-          team_name: match.team_name,
-          division: match.division,
-          jersey_size: match.jersey_size,
-          processed: match.processed,
-          stocked: match.stocked,
-          fulfilled: match.fulfilled,
-          refunded: match.refunded
+          order_id: row.order_id,
+          team_id: team?.id || null,
+          team_name: team?.team_name || teamName,
+          division: team?.division || division || (row.playerId ? row.division : '')
         });
-
-        matchedCount++;
       });
 
-      if (!updates.length) {
-        showStatus("No matching players found in the CSV. Make sure column 1 exactly matches Player Name.", "error");
-        return;
-      }
+      if (issues.length) return showStatus("Nothing saved. Fix CSV: " + issues.slice(0, 5).join(" | ") +
+        (issues.length > 5 ? " | " + (issues.length - 5) + " more issue(s)." : ""), "error");
+      if (!updates.length) return showStatus("No unique matching players found in the CSV.", "error");
+      if (updates.length > 500) return showStatus("Upload at most 500 assignment rows at a time.", "error");
+      if (!confirm("Update " + updates.length + " registration(s)? " + skippedCount +
+          " unmatched/ambiguous row(s) will be skipped. A blank team name clears a linked House League roster assignment.")) return;
 
-      showStatus("Saving CSV updates...", "info");
-
-      const { error } = await supabase
-        .from("registration_tracking_v1")
-        .upsert(updates, { onConflict: "registration_key" });
-
-      if (error) {
-        showStatus("CSV upload failed: " + error.message, "error");
-        return;
-      }
-
-      renderTable();
-      showStatus(`CSV upload complete. Updated ${matchedCount} row(s). Skipped ${skippedCount} row(s).`, "success");
+      await applyRosterAssignments(updates,
+        "CSV upload complete. Updated " + updates.length + " row(s). Skipped " + skippedCount + " row(s).");
     }
 
     function exportCsv() {
@@ -1271,7 +1432,7 @@
 
       const lines = [headers.join(",")];
 
-      rows.forEach(row => {
+      scopedRows().forEach(row => {
         lines.push([
           formatDate(row.created_at),
           row.player_name,
@@ -1310,6 +1471,7 @@
     logoutBtn.addEventListener("click", handleLogout);
     searchInput.addEventListener("input", renderTable);
     statusFilter.addEventListener("change", renderTable);
+    seasonScope.addEventListener("change", renderTable);
     applyBulkBtn.addEventListener("click", applyBulkAction);
     refreshBtn.addEventListener("click", loadRows);
 
@@ -1327,16 +1489,16 @@
 
     exportCsvBtn.addEventListener("click", exportCsv);
 
-    supabase.auth.onAuthStateChange(async (_event, session) => {
-      if (session) {
-        isAuthenticated = true;
-        loginOverlay.style.display = "none";
-        setControlsEnabled(true);
-      } else {
+    supabase.auth.onAuthStateChange((_event, session) => {
+      if (!session) {
         isAuthenticated = false;
+        rows = [];
+        rosterTeams = [];
+        renderTable();
         loginOverlay.style.display = "flex";
         setControlsEnabled(false);
       }
+      // loadRows verifies administrator access before enabling controls.
     });
 
     async function init() {
@@ -1345,9 +1507,6 @@
       const { data } = await supabase.auth.getSession();
 
       if (data.session) {
-        isAuthenticated = true;
-        loginOverlay.style.display = "none";
-        setControlsEnabled(true);
         await loadRows();
       } else {
         isAuthenticated = false;
