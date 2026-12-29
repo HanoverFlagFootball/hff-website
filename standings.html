@@ -276,7 +276,11 @@
   <!-- STANDINGS CONTENT -->
   <main class="standings-page">
     <section class="standings-card">
-      <h1>Standings</h1>
+      <h1 id="standings-title">Standings</h1>
+      <div style="display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;margin:0 0 18px">
+        <label for="standings-season" style="font-weight:700">Season</label>
+        <select id="standings-season" style="padding:7px 12px;border:1px solid #cbd2dc;border-radius:5px" disabled><option>Loading…</option></select>
+      </div>
 
       <div id="standings-container"></div>
     </section>
@@ -286,267 +290,94 @@
   <script src="nav.js"></script>
 
   <!-- Schedule and scores -->
-  <script src="season-schedule.js?v=20"></script>
-  <script src="scores-strip.js?v=20"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="schedule-db.js?v=20261229"></script>
+  <script src="scores-strip.js?v=20261229"></script>
 
   <script>
-    const DIVISIONS_TO_SHOW = ["U9", "U12", "U16"];
-
-    function getDivision(teamName) {
-      const match = String(teamName || "").match(/\((U\d+)\)/);
-      return match ? match[1] : "";
-    }
-
-    function cleanTeamName(teamName) {
-      return String(teamName || "").replace(/\s*\(U\d+\)\s*/g, "").trim();
-    }
-
-    function getLogo(teamName) {
-      const clean = cleanTeamName(teamName);
-      return clean ? `${clean}.png` : "Logo.jpg";
-    }
-
-    function createTeamRecord(teamName) {
-      return {
-        teamName,
-        wins: 0,
-        losses: 0,
-        ties: 0,
-        pointsFor: 0,
-        pointsAgainst: 0
-      };
-    }
-
-    function isPracticeGame(game) {
-      const type = String(game.type || game.gameType || "").toLowerCase();
-      const home = String(game.homeTeam || game.home || game.home_team || "").toLowerCase();
-      const away = String(game.awayTeam || game.away || game.away_team || "").toLowerCase();
-
-      return (
-        type.includes("practice") ||
-        home.includes("practice") ||
-        away.includes("practice")
-      );
-    }
-
-    function getHomeTeam(game) {
-      return game.homeTeam || game.home || game.home_team || "";
-    }
-
-    function getAwayTeam(game) {
-      return game.awayTeam || game.away || game.away_team || "";
-    }
-
-    function getHomeScore(game) {
-      return getScoreValue(
-        game.homeScore ??
-        game.homeTeamScore ??
-        game.home_team_score ??
-        game["Home Team Score"]
-      );
-    }
-
-    function getAwayScore(game) {
-      return getScoreValue(
-        game.awayScore ??
-        game.awayTeamScore ??
-        game.away_team_score ??
-        game["Away Team Score"]
-      );
-    }
-
-    function getScoreValue(value) {
-      if (value === null || value === undefined || value === "") return null;
-
-      const text = String(value).trim();
-
-      if (!text || text.toUpperCase() === "TBD") return null;
-
-      const number = Number(text);
-      return Number.isFinite(number) ? number : null;
-    }
-
-    function isRealCompletedGame(game) {
-      const homeTeam = getHomeTeam(game);
-      const awayTeam = getAwayTeam(game);
-
-      if (!homeTeam || !awayTeam) return false;
-      if (isPracticeGame(game)) return false;
-
-      const homeScore = getHomeScore(game);
-      const awayScore = getAwayScore(game);
-
-      return homeScore !== null && awayScore !== null;
-    }
-
-    function buildStandings() {
-      const standings = {
-        U9: {},
-        U12: {},
-        U16: {}
-      };
-
-      if (!window.HFF_SCHEDULE || typeof window.HFF_SCHEDULE.getAllWeeks !== "function") {
-        return null;
+    const loader=window.HFF_SCHEDULE_DB;
+    const escapeHTML=loader.escapeHTML;
+    const getDivision=name=>String(name||'').match(/\((U\d+)\)/i)?.[1]?.toUpperCase()||'';
+    const cleanTeamName=name=>String(name||'').replace(/\s*\(U\d+\)\s*/gi,'').trim();
+    function buildStandings(events) {
+      const standings=new Map();
+      for(const event of events) {
+        if(!loader.isRegularResult(event))continue;
+        const home=event.home_team_name,away=event.away_team_name;
+        const hd=getDivision(home),ad=getDivision(away);
+        const division=String(event.division||hd||ad).trim().toUpperCase();
+        // House U6 is instructional and is not ranked.
+        if(!/^U\d+$/.test(division)||division==='U6'||(hd&&hd!==division)||(ad&&ad!==division))continue;
+        if(!standings.has(division))standings.set(division,new Map());
+        const map=standings.get(division);
+        function get(name) {
+          const key=String(name).trim().toLowerCase();
+          if(!map.has(key))map.set(key,{teamName:name,wins:0,losses:0,ties:0,pointsFor:0,pointsAgainst:0});
+          return map.get(key);
+        }
+        const h=get(home),a=get(away),hs=loader.score(event.home_score),as=loader.score(event.away_score);
+        h.pointsFor+=hs;h.pointsAgainst+=as;a.pointsFor+=as;a.pointsAgainst+=hs;
+        if(hs>as){h.wins++;a.losses++;}
+        else if(as>hs){a.wins++;h.losses++;}
+        else {h.ties++;a.ties++;}
       }
-
-      const weeks = window.HFF_SCHEDULE.getAllWeeks();
-
-      weeks.forEach(week => {
-        const games = week.games || [];
-
-        games.forEach(game => {
-          if (!isRealCompletedGame(game)) return;
-
-          const homeTeam = getHomeTeam(game);
-          const awayTeam = getAwayTeam(game);
-
-          const division = getDivision(homeTeam) || getDivision(awayTeam);
-
-          if (!DIVISIONS_TO_SHOW.includes(division)) return;
-
-          if (!standings[division][homeTeam]) {
-            standings[division][homeTeam] = createTeamRecord(homeTeam);
-          }
-
-          if (!standings[division][awayTeam]) {
-            standings[division][awayTeam] = createTeamRecord(awayTeam);
-          }
-
-          const homeScore = getHomeScore(game);
-          const awayScore = getAwayScore(game);
-
-          standings[division][homeTeam].pointsFor += homeScore;
-          standings[division][homeTeam].pointsAgainst += awayScore;
-
-          standings[division][awayTeam].pointsFor += awayScore;
-          standings[division][awayTeam].pointsAgainst += homeScore;
-
-          if (homeScore > awayScore) {
-            standings[division][homeTeam].wins++;
-            standings[division][awayTeam].losses++;
-          } else if (awayScore > homeScore) {
-            standings[division][awayTeam].wins++;
-            standings[division][homeTeam].losses++;
-          } else {
-            standings[division][homeTeam].ties++;
-            standings[division][awayTeam].ties++;
-          }
-        });
-      });
-
       return standings;
     }
-
-    function sortTeams(teams) {
-      return teams.sort((a, b) => {
-        const aGamesPlayed = a.wins + a.losses + a.ties;
-        const bGamesPlayed = b.wins + b.losses + b.ties;
-
-        const aPoints = a.wins * 2 + a.ties;
-        const bPoints = b.wins * 2 + b.ties;
-
-        const aDiff = a.pointsFor - a.pointsAgainst;
-        const bDiff = b.pointsFor - b.pointsAgainst;
-
-        return (
-          bPoints - aPoints ||
-          b.wins - a.wins ||
-          bDiff - aDiff ||
-          b.pointsFor - a.pointsFor ||
-          aGamesPlayed - bGamesPlayed ||
-          cleanTeamName(a.teamName).localeCompare(cleanTeamName(b.teamName))
-        );
-      });
+    const points=t=>t.wins*2+t.ties;
+    const diff=t=>t.pointsFor-t.pointsAgainst;
+    const games=t=>t.wins+t.losses+t.ties;
+    function sortTeams(teams){
+      return teams.sort((a,b)=>points(b)-points(a)||b.wins-a.wins||diff(b)-diff(a)||
+        b.pointsFor-a.pointsFor||games(a)-games(b)||cleanTeamName(a.teamName).localeCompare(cleanTeamName(b.teamName)));
     }
-
-    function renderStandings() {
-      const container = document.getElementById("standings-container");
-      const standings = buildStandings();
-
-      if (!standings) {
-        container.innerHTML = `
-          <div class="empty-message">
-            Could not load standings. Make sure season-schedule.js is linked correctly.
-          </div>
-        `;
+    function renderStandings(data) {
+      const container=document.getElementById('standings-container');
+      const standings=buildStandings(data.events);
+      container.replaceChildren();
+      if(!standings.size) {
+        const msg=document.createElement('div');
+        msg.className='empty-message';
+        msg.textContent='No completed regular-season games for '+data.season+' yet.';
+        container.appendChild(msg);
         return;
       }
-
-      container.innerHTML = "";
-
-      DIVISIONS_TO_SHOW.forEach(division => {
-        const teams = sortTeams(
-          Object.values(standings[division]).filter(team => {
-            return team.wins + team.losses + team.ties > 0;
-          })
-        );
-
-        const section = document.createElement("section");
-        section.className = "division-block";
-
-        if (teams.length === 0) {
-          section.innerHTML = `
-            <h2 class="division-title">${division} Standings</h2>
-            <div class="empty-message">No completed games yet.</div>
-          `;
-        } else {
-          section.innerHTML = `
-            <h2 class="division-title">${division} Standings</h2>
-            <div class="table-wrap">
-              <table class="standings-table">
-                <thead>
-                  <tr>
-                    <th>Team</th>
-                    <th>GP</th>
-                    <th>W</th>
-                    <th>L</th>
-                    <th>T</th>
-                    <th>PF</th>
-                    <th>PA</th>
-                    <th>+/-</th>
-                    <th>Pts</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${teams.map(team => {
-                    const gamesPlayed = team.wins + team.losses + team.ties;
-                    const diff = team.pointsFor - team.pointsAgainst;
-                    const points = team.wins * 2 + team.ties;
-
-                    return `
-                      <tr>
-                        <td class="team-cell">
-                          <img
-                            class="team-logo-small"
-                            src="${getLogo(team.teamName)}"
-                            alt="${cleanTeamName(team.teamName)} Logo"
-                            onerror="this.src='Logo.jpg'"
-                          >
-                          ${cleanTeamName(team.teamName)}
-                        </td>
-                        <td>${gamesPlayed}</td>
-                        <td>${team.wins}</td>
-                        <td>${team.losses}</td>
-                        <td>${team.ties}</td>
-                        <td>${team.pointsFor}</td>
-                        <td>${team.pointsAgainst}</td>
-                        <td>${diff > 0 ? "+" + diff : diff}</td>
-                        <td>${points}</td>
-                      </tr>
-                    `;
-                  }).join("")}
-                </tbody>
-              </table>
-            </div>
-          `;
-        }
-
+      const divisions=[...standings.keys()].sort((a,b)=>Number(a.slice(1))-Number(b.slice(1)));
+      for(const division of divisions){
+        const teams=sortTeams([...standings.get(division).values()]);
+        const section=document.createElement('section');
+        section.className='division-block';
+        section.innerHTML=`
+          <h2 class="division-title">${escapeHTML(division)} Standings</h2>
+          <div class="table-wrap"><table class="standings-table">
+          <thead><tr><th>Team</th><th>GP</th><th>W</th><th>L</th><th>T</th><th>PF</th><th>PA</th><th>+/-</th><th>Pts</th></tr></thead>
+          <tbody>${teams.map(t=>`<tr>
+            <td class="team-cell"><img class="team-logo-small" src="${escapeHTML(loader.logo(t.teamName))}" alt="">
+              ${escapeHTML(cleanTeamName(t.teamName))}</td>
+            <td>${games(t)}</td><td>${t.wins}</td><td>${t.losses}</td><td>${t.ties}</td>
+            <td>${t.pointsFor}</td><td>${t.pointsAgainst}</td><td>${diff(t)>0?'+':''}${diff(t)}</td><td>${points(t)}</td>
+          </tr>`).join('')}</tbody></table></div>`;
+        section.querySelectorAll('img').forEach(img=>img.addEventListener('error',()=>{img.src='Logo.jpg';},{once:true}));
         container.appendChild(section);
-      });
+      }
     }
-
-    renderStandings();
+    async function startStandings(){
+      const container=document.getElementById('standings-container');
+      container.textContent='Loading standings…';
+      try{
+        const requested=new URLSearchParams(location.search).get('season');
+        const data=await loader.load('house',requested);
+        const picker=document.getElementById('standings-season');
+        picker.replaceChildren(...data.seasons.map(year=>new Option(String(year)+(year===data.activeSeason?' (Current)':''),String(year))));
+        picker.value=String(data.season);picker.disabled=false;
+        picker.onchange=()=>{location.href='standings.html?season='+encodeURIComponent(picker.value);};
+        document.getElementById('standings-title').textContent=data.season+' Standings';
+        renderStandings(data);
+      }catch(e){
+        console.error('HFF standings',e);
+        container.textContent='Standings are temporarily unavailable. Please check back soon.';
+      }
+    }
+    startStandings();
   </script>
 
 </body>

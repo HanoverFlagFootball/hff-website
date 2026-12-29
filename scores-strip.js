@@ -1,262 +1,119 @@
-console.log("scores-strip.js loaded v15");
-
-function stripDivision(teamName) {
-  return String(teamName || '')
-    .replace(/\s*\(.*?\)\s*/g, '')
-    .trim();
-}
-
-function getTeamLogo(teamName) {
-  const cleanName = stripDivision(teamName).split(' ')[0].trim();
-  return `${cleanName}.png`;
-}
-
-function hasRealValue(value) {
-  return value !== '' && value !== null && value !== undefined;
-}
-
-function hasRealScore(value) {
-  return hasRealValue(value);
-}
-
-function weekHasAnyScores(week) {
-  return (week.games || []).some(function (g) {
-    return hasRealScore(g.homeScore) || hasRealScore(g.awayScore);
+/* HFF score strip - live House League season from Schedule Admin. */
+(function(){
+  'use strict';
+  // Some older pages include this script twice. Start only once.
+  if(window.__hffLiveScoreStripInitialized)return;
+  window.__hffLiveScoreStripInitialized=true;
+  const source=document.currentScript?.src||document.baseURI;
+  const version='20261229';
+  const page='scores&schedules.html';
+  const loadScript=src=>new Promise((resolve,reject)=>{
+    const s=document.createElement('script');
+    s.src=src;s.async=true;
+    s.onload=resolve;s.onerror=()=>reject(Error('Could not load '+src));
+    document.head.appendChild(s);
   });
-}
-
-function parseDisplayDate(dateSource) {
-  if (!dateSource) return null;
-
-  let date = new Date(dateSource);
-  if (!isNaN(date)) return date;
-
-  const match = String(dateSource).match(/([A-Za-z]+),?\s+([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})/);
-  if (match) {
-    date = new Date(`${match[2]} ${match[3]}, ${match[4]}`);
-    if (!isNaN(date)) return date;
-  }
-
-  return null;
-}
-
-function formatStripTitle(week, game) {
-  const dateSource = game.dateText || week.weekDate || '';
-  const parsedDate = parseDisplayDate(dateSource);
-
-  let time = String(game.datetime || '').trim();
-  // Database-backed schedules include the full date in datetime. The score strip
-  // only needs the game time because the date is formatted separately below.
-  if (time.includes('·')) time = time.split('·').pop().trim();
-  time = time.replace(' AM', 'AM').replace(' PM', 'PM');
-
-  if (!parsedDate) {
-    return time || '';
-  }
-
-  const month = parsedDate.toLocaleString('en-US', { month: 'short' });
-  const day = parsedDate.getDate();
-
-  if (time) {
-    return `${month} ${day} - ${time}`;
-  }
-
-  return `${month} ${day}`;
-}
-
-function buildStripGames() {
-  if (!window.HFF_SCHEDULE || typeof window.HFF_SCHEDULE.getAllWeeks !== 'function') {
-    return [];
-  }
-
-  const weeks = window.HFF_SCHEDULE.getAllWeeks() || [];
-  if (!weeks.length) return [];
-
-  let latestScoredWeekIndex = -1;
-
-  weeks.forEach(function (week, idx) {
-    if (weekHasAnyScores(week)) {
-      latestScoredWeekIndex = idx;
+  async function getLoader(){
+    if(!window.supabase?.createClient)await loadScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2');
+    if(window.HFF_SCHEDULE_DB?.version!==version){
+      await loadScript(new URL('schedule-db.js?v='+version,source).href);
     }
-  });
-
-  const output = [];
-
-  if (latestScoredWeekIndex >= 0) {
-    const scoredWeek = weeks[latestScoredWeekIndex];
-
-    (scoredWeek.games || []).forEach(function (game) {
-      output.push({
-        title: formatStripTitle(scoredWeek, game),
-        status: 'Final',
-        home: game.home,
-        away: game.away,
-        homeLogo: getTeamLogo(game.home),
-        awayLogo: getTeamLogo(game.away),
-        homeDisplay: hasRealScore(game.homeScore) ? game.homeScore : (game.homeRecord || ''),
-        awayDisplay: hasRealScore(game.awayScore) ? game.awayScore : (game.awayRecord || '')
-      });
-    });
-
-    const nextWeek = weeks[latestScoredWeekIndex + 1];
-    if (nextWeek) {
-      (nextWeek.games || []).forEach(function (game) {
-        output.push({
-          title: formatStripTitle(nextWeek, game),
-          status: game.field ? `Field ${game.field}` : 'Upcoming',
-          home: game.home,
-          away: game.away,
-          homeLogo: getTeamLogo(game.home),
-          awayLogo: getTeamLogo(game.away),
-          homeDisplay: game.homeRecord || '',
-          awayDisplay: game.awayRecord || ''
-        });
-      });
-    }
-  } else {
-    const firstWeek = weeks[0];
-
-    (firstWeek.games || []).forEach(function (game) {
-      output.push({
-        title: formatStripTitle(firstWeek, game),
-        status: game.field ? `Field ${game.field}` : 'Upcoming',
-        home: game.home,
-        away: game.away,
-        homeLogo: getTeamLogo(game.home),
-        awayLogo: getTeamLogo(game.away),
-        homeDisplay: game.homeRecord || '',
-        awayDisplay: game.awayRecord || ''
-      });
-    });
+    if(window.HFF_SCHEDULE_DB?.version!==version)throw Error('Schedule loader could not be loaded.');
+    return window.HFF_SCHEDULE_DB;
   }
-
-  return output;
-}
-
-
-// Keep scorecards equal-width, with long team names shortened using an ellipsis.
-// Fill the strip with complete cards only, recalculating when the window changes.
-function sizeScoreStrip(scoreRow) {
-  const gap = 8;
-  const available = scoreRow.clientWidth;
-  if (!available) return;
-  const visible = Math.max(1, Math.min(scoreRow.children.length,
-    Math.floor((available + gap) / (150 + gap))));
-  scoreRow.style.setProperty('--hff-visible-scores', visible);
-  Array.from(scoreRow.children).forEach(function (box, index) {
-    box.style.display = index < visible ? 'flex' : 'none';
-  });
-}
-
-function applyScoreStripSizing(scoreRow) {
-  if (!document.getElementById('hff-score-strip-equal-width')) {
-    const style = document.createElement('style');
-    style.id = 'hff-score-strip-equal-width';
-    style.textContent = `
-      #scoreRow { width: 100%; min-width: 0; }
-      #scoreRow > .score-box {
-        box-sizing: border-box;
-        min-width: 0;
-        max-width: none;
-        flex: 0 0 calc((100% - (var(--hff-visible-scores, 1) - 1) * 8px) / var(--hff-visible-scores, 1));
-        overflow: hidden;
-      }
-      #scoreRow .team-row, #scoreRow .team-left { min-width: 0; }
-      #scoreRow .team-left { flex: 1 1 0; overflow: hidden; }
-      #scoreRow .team-logo { flex: 0 0 22px; }
-      #scoreRow .team-name {
-        display: block; flex: 1 1 0; min-width: 0;
-        overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-      }
-      #scoreRow .team-score { flex: 0 0 auto; }
+  function installStyles(){
+    if(document.getElementById('hff-score-strip-equal-width'))return;
+    const style=document.createElement('style');
+    style.id='hff-score-strip-equal-width';
+    style.textContent=`
+      #scoreRow { width:100%; min-width:0; }
+      #scoreRow > .score-box { box-sizing:border-box;min-width:0;max-width:none;flex:0 0 calc((100% - (var(--hff-visible-scores,1) - 1) * 8px) / var(--hff-visible-scores,1));overflow:hidden; }
+      #scoreRow .team-row,#scoreRow .team-left {min-width:0;}
+      #scoreRow .team-left {flex:1 1 0;overflow:hidden;}
+      #scoreRow .team-logo {flex:0 0 22px;}
+      #scoreRow .team-name {display:block;flex:1 1 0;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+      #scoreRow .team-score {flex:0 0 auto;}
+      #scoreRow .hff-schedule-status {display:flex;flex:1 1 100%;justify-content:center;align-items:center;gap:.65rem;flex-wrap:wrap;min-height:44px;padding:8px;text-align:center;color:#182335;text-decoration:none;font-size:clamp(.75rem,2vw,.92rem);}
+      #scoreRow .hff-schedule-status strong {font-weight:800;letter-spacing:.035em;}
     `;
     document.head.appendChild(style);
   }
-  sizeScoreStrip(scoreRow);
-  if (!window.__hffScoreStripResize) {
-    window.__hffScoreStripResize = function () { sizeScoreStrip(scoreRow); };
-    window.addEventListener('resize', window.__hffScoreStripResize);
+  function message(row,title,detail){
+    row.replaceChildren();
+    const status=document.createElement('a');
+    status.className='hff-schedule-status';
+    status.href=page;
+    const bold=document.createElement('strong');
+    bold.textContent=title;
+    const copy=document.createElement('span');
+    copy.textContent=detail;
+    status.append(bold,copy);
+    row.appendChild(status);
   }
-}
-
-function renderScoreStrip(targetId) {
-  const scoreRow = document.getElementById(targetId || 'scoreRow');
-  if (!scoreRow) return false;
-
-  const games = buildStripGames();
-  if (!games.length) return false;
-
-  scoreRow.innerHTML = '';
-
-  games.forEach(function (game) {
-    const box = document.createElement('a');
-    box.className = 'score-box';
-    box.href = 'scores&schedules.html';
-    box.style.textDecoration = 'none';
-    box.style.color = '#000';
-
-    box.innerHTML = `
-      <div class="score-title" style="color:#000;">${game.title || ''}</div>
-      <div class="team-row">
-        <div class="team-left">
-          <img src="${game.homeLogo}" alt="${game.home}" class="team-logo">
-          <span class="team-name" style="color:#000;">${game.home}</span>
-        </div>
-        <span class="team-score" style="color:#000;">${game.homeDisplay}</span>
-      </div>
-      <div class="team-row">
-        <div class="team-left">
-          <img src="${game.awayLogo}" alt="${game.away}" class="team-logo">
-          <span class="team-name" style="color:#000;">${game.away}</span>
-        </div>
-        <span class="team-score" style="color:#000;">${game.awayDisplay}</span>
-      </div>
-      <div class="score-status" style="color:#000;">${game.status}</div>
-    `;
-
-    scoreRow.appendChild(box);
-  });
-
-  applyScoreStripSizing(scoreRow);
-
-  if (scoreRow.children.length > 1 && !window.__hffScoreStripRotator) {
-    window.__hffScoreStripRotator = setInterval(function () {
-      const firstBox = scoreRow.firstElementChild;
-      if (firstBox) {
-        scoreRow.appendChild(firstBox);
-        sizeScoreStrip(scoreRow);
-      }
-    }, 5000);
-  }
-
-  return true;
-}
-
-function waitForScheduleAndRender() {
-  let attempts = 0;
-  const maxAttempts = 100;
-
-  function tryRender() {
-    attempts += 1;
-
-    const rendered = renderScoreStrip('scoreRow');
-    if (rendered) {
-      console.log('score strip rendered');
-      return;
+  function pickGames(data,loader) {
+    // Compare actual dates, not administrator-defined section order.
+    const games=data.weeks.flatMap(w=>w.games||[]).filter(g=>g.home&&g.away&&['game','exhibition','playoff','championship','tournament'].includes(String(g.type).toLowerCase()))
+      .sort((a,b)=>String(a.sortKey).localeCompare(String(b.sortKey)));
+    const completed=g=>loader.score(g.homeScore)!==null&&loader.score(g.awayScore)!==null;
+    const finalDates=games.filter(completed).map(g=>g.eventDate);
+    let selected;
+    if(finalDates.length){
+      const recent=finalDates[finalDates.length-1];
+      const next=games.find(g=>g.eventDate>recent)?.eventDate;
+      selected=games.filter(g=>g.eventDate===recent||g.eventDate===next);
+    }else{
+      selected=games.length?games.filter(g=>g.eventDate===games[0].eventDate):[];
     }
-
-    if (attempts < maxAttempts) {
-      setTimeout(tryRender, 100);
-    } else {
-      console.log('score strip failed to render after waiting');
+    return selected.map(g=>{
+      const [y,m,d]=String(g.eventDate).split('-').map(Number);
+      const month=new Date(y,m-1,d).toLocaleString('en-CA',{month:'short'});
+      const time=String(g.datetime||'').includes('·')?g.datetime.split('·').pop().trim().replace(/ (AM|PM)$/,'$1'):'';
+      const final=completed(g);
+      return {title:month+' '+d+(time?' - '+time:''),status:final?'Final':g.field?'Field '+g.field:'Upcoming',
+        home:g.home,away:g.away,homeDisplay:final?g.homeScore:g.homeRecord,awayDisplay:final?g.awayScore:g.awayRecord};
+    });
+  }
+  function size(row){
+    if(!row.clientWidth||!row.children.length)return;
+    const visible=Math.max(1,Math.min(row.children.length,Math.floor((row.clientWidth+8)/158)));
+    row.style.setProperty('--hff-visible-scores',visible);
+    Array.from(row.children).forEach((box,i)=>{box.style.display=i<visible?'flex':'none';});
+  }
+  function draw(row,games,loader){
+    row.replaceChildren();
+    for(const g of games){
+      const box=document.createElement('a');
+      box.className='score-box';box.href=page;
+      box.style.textDecoration='none';box.style.color='#000';
+      const e=loader.escapeHTML;
+      const team=(name,value)=>`<div class="team-row"><div class="team-left"><img src="${e(loader.logo(name))}" alt="" class="team-logo"><span class="team-name" style="color:#000;">${e(name)}</span></div><span class="team-score" style="color:#000;">${e(value)}</span></div>`;
+      box.innerHTML=`<div class="score-title" style="color:#000;">${e(g.title)}</div>${team(g.home,g.homeDisplay)}${team(g.away,g.awayDisplay)}<div class="score-status" style="color:#000;">${e(g.status)}</div>`;
+      box.querySelectorAll('img').forEach(img=>img.addEventListener('error',()=>{img.src='Logo.jpg';},{once:true}));
+      row.appendChild(box);
+    }
+    size(row);
+    window.addEventListener('resize',()=>size(row));
+    if(row.children.length>1&&!window.__hffScoreStripRotator){
+      window.__hffScoreStripRotator=setInterval(()=>{
+        if(row.firstElementChild){row.appendChild(row.firstElementChild);size(row);}
+      },5000);
     }
   }
-
-  tryRender();
-}
-
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', waitForScheduleAndRender);
-} else {
-  waitForScheduleAndRender();
-}
+  async function start(){
+    const row=document.getElementById('scoreRow');
+    if(!row)return;
+    installStyles();
+    message(row,'House League','Loading schedule…');
+    try{
+      const loader=await getLoader();
+      const data=await loader.load('house');
+      const games=pickGames(data,loader);
+      if(games.length)draw(row,games,loader);
+      else message(row,data.season+' SEASON',data.events.length?'View the schedule':'Schedule to be announced');
+    }catch(e){
+      console.warn('HFF score strip:',e.message||e);
+      message(row,'House League','Schedule temporarily unavailable');
+    }
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
+})();

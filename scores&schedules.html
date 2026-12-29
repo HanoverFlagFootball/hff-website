@@ -394,6 +394,11 @@
   <div class="content-wrapper">
     <div class="by-team-box">
 
+      <div style="display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;padding:12px 0">
+        <label for="schedule-season" style="font-weight:700">Season</label>
+        <select id="schedule-season" style="padding:7px 12px;border:1px solid #cbd2dc;border-radius:5px" disabled><option>Loading…</option></select>
+        <a id="schedule-current" hidden href="scores&amp;schedules.html">Current season</a>
+      </div>
       <div class="tabs">
         <button class="tab-btn active" data-tab="tab-team">By Team</button>
         <button class="tab-btn" data-tab="tab-week">By Week</button>
@@ -406,13 +411,23 @@
   </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="schedule-db.js?v=21"></script>
-<script src="scores-strip.js?v=20"></script>
+<script src="schedule-db.js?v=20261229"></script>
+<script src="scores-strip.js?v=20261229"></script>
 <script src="nav.js"></script>
-<script src="team-directory.js"></script>
+
 
   <script>
-    const SHOW_SCHEDULE_COMING_SOON = false;
+    let scheduleData = null;
+    const esc = value => window.HFF_SCHEDULE_DB.escapeHTML(value);
+    function viewUrl(team='') {
+      const params=new URLSearchParams();
+      if(scheduleData?.season) params.set('season',scheduleData.season);
+      if(team) params.set('team',team);
+      return PAGE_URL+'?'+params.toString();
+    }
+    function addLogoFallback(container) {
+      container.querySelectorAll('img').forEach(img=>img.addEventListener('error',()=>{img.src='Logo.jpg';},{once:true}));
+    }
     const PAGE_URL = 'scores&schedules.html';
 
     const tabButtons = document.querySelectorAll('.tab-btn');
@@ -439,26 +454,15 @@
 
       panel.innerHTML = `
         <div class="temp-schedule-overlay">
-          <h2>Schedule Coming Soon</h2>
-          <p>We’re finalizing matchups and times. Check back soon!</p>
+          <h2>${esc(scheduleData?.season || '')} Schedule Coming Soon</h2>
+          <p>Schedule to be announced. Check back soon!</p>
         </div>
       `;
     }
 
     function getScheduleTeamLogo(teamName) {
-  let name = String(teamName || '').trim();
-
-  // fallback cases FIRST
-  if (!name) return 'Logo.jpg';
-  if (name.startsWith('#')) return 'Logo.jpg';
-  if (name.toLowerCase().includes('winner')) return 'Logo.jpg';
-
-  // normal teams
-  name = name.replace(/\s*\(.*?\)/g, '');
-  name = name.split(' ')[0];
-
-  return `${name}.png`;
-}
+      return window.HFF_SCHEDULE_DB.logo(teamName);
+    }
 
     function normalizeTeamName(teamName) {
       return String(teamName || '').trim().toLowerCase();
@@ -470,6 +474,7 @@
     }
 
     function createWeekGameBox(g) {
+      if (!g.home || !g.away) return createOtherEventBox(g);
       const awayRecordText = g.awayRecord ? `(${g.awayRecord})` : '(0-0)';
       const homeRecordText = g.homeRecord ? `(${g.homeRecord})` : '(0-0)';
 
@@ -482,31 +487,49 @@
         <div class="week-left">
           <div class="week-team-row">
             <div class="week-team-info">
-              <img src="${awayLogo}" alt="${g.away}" class="week-team-logo">
+              <img src="${esc(awayLogo)}" alt="${esc(g.away)}" class="week-team-logo">
               <div class="week-team-name-wrap">
-                <span class="week-team-name">${g.away}</span>
-                <span class="week-team-record">${awayRecordText}</span>
+                <span class="week-team-name">${esc(g.away)}</span>
+                <span class="week-team-record">${esc(awayRecordText)}</span>
               </div>
             </div>
-            <div class="week-score">${g.awayScore || 'TBD'}</div>
+            <div class="week-score">${g.awayScore === '' ? 'TBD' : esc(g.awayScore)}</div>
           </div>
           <div class="week-team-row">
             <div class="week-team-info">
-              <img src="${homeLogo}" alt="${g.home}" class="week-team-logo">
+              <img src="${esc(homeLogo)}" alt="${esc(g.home)}" class="week-team-logo">
               <div class="week-team-name-wrap">
-                <span class="week-team-name">${g.home}</span>
-                <span class="week-team-record">${homeRecordText}</span>
+                <span class="week-team-name">${esc(g.home)}</span>
+                <span class="week-team-record">${esc(homeRecordText)}</span>
               </div>
             </div>
-            <div class="week-score">${g.homeScore || 'TBD'}</div>
+            <div class="week-score">${g.homeScore === '' ? 'TBD' : esc(g.homeScore)}</div>
           </div>
         </div>
         <div class="week-divider"></div>
         <div class="week-right">
-          <div class="week-datetime">${g.datetime || ''}</div>
-          <div class="week-field">Field ${g.field || ''}</div>
+          <div class="week-datetime">${esc(g.datetime || '')}</div>
+          <div class="week-field">${esc([g.field ? 'Field '+g.field : '',g.location].filter(Boolean).join(' · '))}</div>
         </div>
       `;
+      addLogoFallback(box);
+      return box;
+    }
+
+    function createOtherEventBox(item) {
+      const box=document.createElement('div');
+      box.className='week-game';
+      const isPractice=String(item.type||'').toLowerCase()==='practice';
+      const team=item.practiceTeam||item.participant||item.home||item.away||'';
+      box.innerHTML=`<div class="week-left"><div class="week-team-row"><div class="week-team-info">
+        <img src="${esc(getScheduleTeamLogo(team))}" alt="" class="week-team-logo">
+        <div class="week-team-name-wrap"><span class="week-team-name">${esc(team||item.title||'Event')}</span>
+        <span class="week-team-record">${esc(isPractice?'Practice':item.title||item.type||'Event')}</span></div>
+      </div></div></div><div class="week-divider"></div><div class="week-right">
+        <div class="week-datetime">${esc(item.datetime)}</div>
+        <div class="week-field">${esc([item.field?'Field '+item.field:'',item.location].filter(Boolean).join(' · '))}</div>
+      </div>`;
+      addLogoFallback(box);
       return box;
     }
 
@@ -514,16 +537,16 @@
       const tabTeam = document.getElementById('tab-team');
       if (!tabTeam) return;
 
-      const teams = (window.HFF_PUBLIC_TEAM_NAMES || []).map(name => { const m=name.match(/^(.*?)\s*\(([^)]+)\)$/); return {teamLabel:name,cardTitle:m?m[1]:name,division:m?m[2]:''}; });
+      const teams = (scheduleData?.teams || []).map(name => { const m=name.match(/^(.*?)\s*\(([^)]+)\)$/); return {teamLabel:name,cardTitle:m?m[1]:name,division:m?m[2]:''}; });
       if (!teams || !teams.length) {
-        tabTeam.innerHTML = '<p>No teams found.</p>';
+        if(scheduleData?.events.length) tabTeam.innerHTML='<p>No team matchups published yet. View By Week for scheduled events.</p>';
+        else applyScheduleComingSoon('tab-team');
         return;
       }
 
       const grouped = {};
       teams.forEach(t => {
-        const div = String(t.division || '').trim();
-        if (!div) return;
+        const div = String(t.division || '').trim() || 'Other';
         if (!grouped[div]) grouped[div] = [];
         grouped[div].push(t);
       });
@@ -564,7 +587,7 @@
 
             const a = document.createElement('a');
             a.className = 'team-card';
-            a.href = `${PAGE_URL}?team=${encodeURIComponent(teamLabel)}`;
+            a.href = viewUrl(teamLabel);
 
             const cardTitle = document.createElement('div');
             cardTitle.className = 'team-card-title';
@@ -574,6 +597,7 @@
             const img = document.createElement('img');
             img.src = t.teamLogo || getScheduleTeamLogo(teamLabel);
             img.alt = (t.cardTitle || t.teamLabel || 'Team') + ' logo';
+            img.addEventListener('error',()=>{img.src='Logo.jpg';},{once:true});
             a.appendChild(img);
 
             row.appendChild(a);
@@ -588,19 +612,19 @@
   const tabTeam = document.getElementById('tab-team');
   if (!tabTeam) return;
 
-  if (!window.HFF_SCHEDULE || typeof window.HFF_SCHEDULE.getAllWeeks !== 'function') {
+  if (!scheduleData) {
     tabTeam.innerHTML = '<p>Could not load team schedule.</p>';
     return;
   }
 
-  const weeks = window.HFF_SCHEDULE.getAllWeeks() || [];
+  const weeks = scheduleData.weeks || [];
   const selectedTeamNormalized = normalizeTeamName(selectedTeam);
 
   const matchingWeeks = weeks.map(week => {
 
     const games = (week.games || []).filter(g =>
       normalizeTeamName(g.home) === selectedTeamNormalized ||
-      normalizeTeamName(g.away) === selectedTeamNormalized
+      normalizeTeamName(g.away) === selectedTeamNormalized || normalizeTeamName(g.participant) === selectedTeamNormalized
     );
 
     const practices = (week.practices || []).filter(p =>
@@ -618,8 +642,8 @@
 
   tabTeam.innerHTML = `
     <div class="team-page-header">
-      <h2 class="team-page-title">${selectedTeam} Schedule</h2>
-      <a class="back-link" href="${PAGE_URL}">Back to all teams</a>
+      <h2 class="team-page-title">${esc(selectedTeam)} Schedule</h2>
+      <a class="back-link" href="${esc(viewUrl())}">Back to all teams</a>
     </div>
   `;
 
@@ -649,34 +673,7 @@
 
     week.combined.forEach(item => {
 
-      if (item.type === "Practice") {
-        const logo = getScheduleTeamLogo(item.practiceTeam);
-
-        const box = document.createElement('div');
-        box.className = 'week-game';
-        box.innerHTML = `
-          <div class="week-left">
-            <div class="week-team-row">
-              <div class="week-team-info">
-                <img src="${logo}" class="week-team-logo">
-                <div class="week-team-name-wrap">
-                  <span class="week-team-name">${item.practiceTeam}</span>
-                  <span class="week-team-record">Practice</span>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div class="week-divider"></div>
-          <div class="week-right">
-            <div class="week-datetime">${item.datetime}</div>
-            <div class="week-field">Field ${item.field}</div>
-          </div>
-        `;
-        list.appendChild(box);
-      } else {
-        list.appendChild(createWeekGameBox(item));
-      }
-
+      list.appendChild(item.type === 'Practice' ? createOtherEventBox(item) : createWeekGameBox(item));
     });
 
     section.appendChild(list);
@@ -690,7 +687,7 @@
       const tabTeam = document.getElementById('tab-team');
       if (!tabTeam) return;
 
-      if (SHOW_SCHEDULE_COMING_SOON) {
+      if (!scheduleData?.weeks.length) {
         applyScheduleComingSoon('tab-team');
         return;
       }
@@ -707,19 +704,14 @@
       const tabWeek = document.getElementById('tab-week');
       if (!tabWeek) return;
 
-      if (SHOW_SCHEDULE_COMING_SOON) {
-        applyScheduleComingSoon('tab-week');
-        return;
-      }
-
-      if (!window.HFF_SCHEDULE || typeof window.HFF_SCHEDULE.getAllWeeks !== 'function') {
+      if (!scheduleData) {
         tabWeek.innerHTML = '<p>Could not load schedule.</p>';
         return;
       }
 
-      const weeks = window.HFF_SCHEDULE.getAllWeeks();
+      const weeks = scheduleData.weeks;
       if (!weeks || !weeks.length) {
-        tabWeek.innerHTML = '<p>No schedule found.</p>';
+        applyScheduleComingSoon('tab-week');
         return;
       }
 
@@ -742,9 +734,9 @@
         const list = document.createElement('div');
         list.className = 'week-list';
 
-        (week.games || []).forEach(g => {
-          list.appendChild(createWeekGameBox(g));
-        });
+        [...(week.games || []), ...(week.practices || [])]
+          .sort((a,b)=>String(a.sortKey||'').localeCompare(String(b.sortKey||'')))
+          .forEach(item=>list.appendChild(item.type==='Practice'?createOtherEventBox(item):createWeekGameBox(item)));
 
         section.appendChild(list);
         tabWeek.appendChild(section);
@@ -754,9 +746,14 @@
     async function startPublicSchedule(){
       const tabTeam=document.getElementById('tab-team'),tabWeek=document.getElementById('tab-week');
       try{
-        const data=await window.HFF_SCHEDULE_DB.load('house');
-        window.HFF_PUBLIC_TEAM_NAMES=data.teams;
-        window.HFF_SCHEDULE={getAllWeeks:()=>data.weeks};
+        const requested = new URLSearchParams(location.search).get('season');
+        scheduleData=await window.HFF_SCHEDULE_DB.load('house',requested);
+        const picker=document.getElementById('schedule-season');
+        picker.replaceChildren(...scheduleData.seasons.map(year=>new Option(String(year)+(year===scheduleData.activeSeason?' (Current)':''),String(year))));
+        picker.value=String(scheduleData.season);
+        picker.disabled=false;
+        picker.onchange=()=>{location.href=PAGE_URL+'?season='+encodeURIComponent(picker.value);};
+        document.getElementById('schedule-current').hidden=scheduleData.season===scheduleData.activeSeason;
         renderByTeam();renderSeasonByWeek();
       }catch(err){
         console.error(err);

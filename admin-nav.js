@@ -10,6 +10,8 @@
     ['inventory-admin.html','Inventory'],
     ['shop-products-admin.html','Shop Products'],
     ['teams-admin.html','Teams'],
+    ['schedule-admin.html','Schedule Admin'],
+    ['account-management.html','Accounts'],
     ['seasonal-controls-admin.html','Seasonal Controls']
   ];
   const style = document.createElement('style');
