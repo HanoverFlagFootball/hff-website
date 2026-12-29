@@ -11,14 +11,164 @@
 <script>
 const sb=supabase.createClient('https://wnhzgxnwlmohfldnhhyt.supabase.co','sb_publishable_x5Xkl7tfpUwhz_ENftiaqQ_am915vqY');const $=x=>document.getElementById(x);const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function isAdmin(session){if(!session)return false;const {data}=await sb.from('hff_admins').select('user_id').eq('user_id',session.user.id).maybeSingle();return !!data}
-async function show(session){if(!(await isAdmin(session))){$('login').classList.remove('hidden');$('app').classList.add('hidden');return}$('login').classList.add('hidden');$('app').classList.remove('hidden');loadTeams()}
+async function show(session){if(!(await isAdmin(session))){rosterDirectoryPromise=null;rosterTeamById.clear();playerSearchRevision.clear();$('teams').textContent='';$('login').classList.remove('hidden');$('app').classList.add('hidden');return}$('login').classList.add('hidden');$('app').classList.remove('hidden');loadTeams()}
 $('loginBtn').onclick=async()=>{ $('loginStatus').textContent='Signing in…';const {error}=await sb.auth.signInWithPassword({email:$('email').value.trim(),password:$('password').value});$('loginStatus').textContent=error?error.message:''};$('logoutBtn').onclick=()=>sb.auth.signOut();
 async function uploadTeamLogo(teamId,file){if(!file)return null;if(!file.type.startsWith('image/'))throw Error('Please choose an image file.');if(file.size>8*1024*1024)throw Error('Please choose an image smaller than 8 MB.');const ext=(file.name.split('.').pop()||'png').replace(/[^a-z0-9]/gi,'').toLowerCase()||'png';const path=`team-logos/${teamId}/${Date.now()}-${Math.random().toString(36).slice(2,8)}.${ext}`;const {error}=await sb.storage.from('homepage-media').upload(path,file,{upsert:false,contentType:file.type});if(error)throw error;return sb.storage.from('homepage-media').getPublicUrl(path).data.publicUrl}
 async function saveTeamPageFields(teamId,fields){const {data:existing,error:readError}=await sb.from('hff_team_pages').select('team_id').eq('team_id',teamId).maybeSingle();if(readError)throw readError;const payload={...fields,updated_at:new Date().toISOString()};const result=existing?await sb.from('hff_team_pages').update(payload).eq('team_id',teamId):await sb.from('hff_team_pages').insert({team_id:teamId,...payload});if(result.error)throw result.error;return true}
 async function saveTeamLogo(teamId,file){const url=file?await uploadTeamLogo(teamId,file):null;await saveTeamPageFields(teamId,{logo_url:url});return url}
 $('program').addEventListener('change',()=>{const isRep=$('program').value==='rep';$('repSloganWrap').style.display=isRep?'block':'none';$('teamLogoWrap').style.display=isRep?'block':'none'});$('createTeam').onclick=async()=>{const name=$('teamName').value.trim();if(!name){$('createStatus').textContent='Enter a team name.';return}$('createStatus').textContent='Creating…';const isRep=$('program').value==='rep';const {data:created,error}=await sb.from('hff_teams').insert({season:+$('season').value,program:$('program').value,team_name:name,division:$('division').value.trim()||null,gender:$('gender').value||null}).select('id').single();if(error){$('createStatus').textContent=error.message;return}const slogan=$('repSlogan').value.trim(),logoFile=$('createTeamLogo').files[0];let saveError=null;try{if((isRep&&slogan)||logoFile){const fields={};if(isRep&&slogan)fields.slogan=slogan;if(logoFile)fields.logo_url=await uploadTeamLogo(created.id,logoFile);await saveTeamPageFields(created.id,fields)}}catch(e){saveError=e}$('teamName').value='';$('division').value='';$('repSlogan').value='';$('createTeamLogo').value='';$('createStatus').textContent=saveError?'Team created, but its slogan/logo could not be fully saved: '+saveError.message:'Team created.';loadTeams()};
-async function loadTeams(){const {data,error}=await sb.from('hff_teams').select('*').order('season',{ascending:false}).order('program').order('team_name');if(error){$('teams').innerHTML=`<div class="status">${esc(error.message)}</div>`;return}if(!data?.length){$('teams').innerHTML='<div class="status">No teams created yet.</div>';return}let html='';for(const t of data){const [{data:tp},{data:staff},{data:teamPage}]=await Promise.all([sb.from('hff_team_players').select('id,player_id,jersey_number,hff_players(id,first_name,last_name)').eq('team_id',t.id),sb.from('hff_team_staff').select('*').eq('team_id',t.id),sb.from('hff_team_pages').select('logo_url').eq('team_id',t.id).maybeSingle()]);let players=tp||[];let guardians=[];if(players.length){const ids=players.map(x=>x.player_id);const {data:g}=await sb.from('hff_player_guardians').select('*').in('player_id',ids);guardians=g||[]}const connected=guardians.filter(g=>g.user_id).length;const pending=guardians.filter(g=>!g.user_id).length;html+=`<div class="team"><div class="teamtop" onclick="toggleTeam('${t.id}')"><div><h3>${esc(t.team_name)}</h3><div class="small">${t.season} · ${t.program==='rep'?'Hanover Hustle / Rep':'House League'}${t.division?' · '+esc(t.division):''}${t.gender?' · '+esc(t.gender):''}</div><div class="summary">${players.length} player${players.length===1?'':'s'} · ${connected} connected · ${pending} invitation${pending===1?'':'s'} needed</div></div><span class="badge">Manage</span></div><div class="teamdetail hidden" id="team-${t.id}">${renderTeam(t,players,guardians,staff||[],teamPage?.logo_url||'')}</div></div>`} $('teams').innerHTML=html}
-function renderTeam(t,players,guardians,staff,logoUrl){const playerRows=players.map(p=>{const gs=guardians.filter(g=>g.player_id===p.player_id);return `<div class="member"><div><b>${esc(p.hff_players?.first_name)} ${esc(p.hff_players?.last_name||'')}</b>${p.jersey_number?` <span class="badge">#${esc(p.jersey_number)}</span>`:''}<div class="small">${gs.map(g=>`${esc(g.guardian_email)} <span class="${g.user_id?'connected':'pending'}">${g.user_id?'Connected':'No account'}</span>`).join('<br>')||'No guardian email'}</div></div></div>`}).join('')||'<div class="small">No players yet.</div>';const staffRows=staff.map(s=>`<div class="member ${s.active===false?'inactive':''}"><div><b>${esc(s.display_name)}</b> <span class="badge">${s.active===false?'Inactive':esc(s.role.replace('_',' '))}</span><div class="small">${esc(s.email)} · <span class="${s.user_id?'connected':'pending'}">${s.user_id?'Connected':'No account'}</span></div></div><div class="staffactions"><select aria-label="Staff role" id="role-${s.id}" ${s.active===false?'disabled':''}><option value="coach" ${s.role==='coach'?'selected':''}>Coach</option><option value="assistant_coach" ${s.role==='assistant_coach'?'selected':''}>Assistant Coach</option><option value="manager" ${s.role==='manager'?'selected':''}>Manager</option></select><button class="btn light" onclick="updateStaffRole('${s.id}')" ${s.active===false?'disabled':''}>Save Role</button><button class="btn ${s.active===false?'light':'danger'}" onclick="setStaffActive('${s.id}',${s.active===false?'true':'false'})">${s.active===false?'Reactivate':'Remove'}</button></div></div>`).join('')||'<div class="small">No staff yet.</div>';return `<div class="grid"><div class="full"><h3>Team Logo</h3>${logoUrl?`<img src="${esc(logoUrl)}" alt="${esc(t.team_name)} logo" style="max-width:150px;max-height:100px;object-fit:contain;display:block;margin:8px 0">`:'<div class="small">No custom logo. The standard Hustle logo is being used.</div>'}<label>Choose replacement logo</label><input type="file" accept="image/*" id="logo-${t.id}"><div class="row" style="margin-top:8px"><button class="btn light" onclick="saveExistingTeamLogo('${t.id}')">Save Logo</button>${logoUrl?`<button class="btn danger" onclick="removeExistingTeamLogo('${t.id}')">Remove Logo</button>`:''}</div><div class="status" id="logo-status-${t.id}"></div></div>${t.program==='rep'?`<div class="full"><hr><h3>Hanover Hustle Registration Settings</h3><p class="small">Control tryout applications and official team registration for this team. Both stages are closed until explicitly opened.</p><div id="rep-settings-${t.id}" class="status">Expand this team to load settings.</div></div>`:''}<div class="full"><h3>Add Player</h3></div><div><label>Player First Name</label><input id="pf-${t.id}"></div><div><label>Player Last Name</label><input id="pl-${t.id}"></div><div><label>Guardian Name</label><input id="gn-${t.id}" placeholder="Optional"></div><div><label>Guardian Email</label><input id="ge-${t.id}" type="email"></div><div><label>Jersey Number</label><input id="jn-${t.id}" placeholder="Optional"></div><div class="row" style="align-items:end"><button class="btn" onclick="addPlayer('${t.id}')">Add Player</button></div><div class="full status" id="ps-${t.id}"></div><div class="full"><h3>Players</h3>${playerRows}</div><div class="full"><hr><h3>Add Team Staff</h3></div><div><label>Name</label><input id="sn-${t.id}"></div><div><label>Email</label><input id="se-${t.id}" type="email"></div><div><label>Role</label><select id="sr-${t.id}"><option value="coach">Coach</option><option value="assistant_coach">Assistant Coach</option><option value="manager">Manager</option></select></div><div class="row" style="align-items:end"><button class="btn" onclick="addStaff('${t.id}')">Add Staff</button></div><div class="full status" id="ss-${t.id}"></div><div class="full"><h3>Staff</h3>${staffRows}</div><div class="full"><hr><h3>Delete Team</h3><p class="small">Permanently remove this team and its team-page settings. To protect player and staff records, deletion is available only when the team has no player assignments and no staff records. Player profiles and guardian records are never deleted.</p><button class="btn danger" onclick="deleteTeam('${t.id}')" ${players.length||staff.length?'disabled title="Remove all player and staff assignments before deleting this team."':''}>Delete Team</button><div class="status" id="delete-status-${t.id}"></div></div></div>`}
+let rosterTeamById = new Map();
+let rosterDirectoryPromise = null;
+let playerSearchRevision = new Map();
+function requiresPaidRegistration(team) {
+  return !!team && norm(team.program) === 'house' && Number(team.season) >= 2027;
+}
+function playerFullName(player) {
+  return [player.first_name, player.last_name].filter(Boolean).join(' ').trim();
+}
+async function rosterDirectory() {
+  if (!rosterDirectoryPromise) {
+    rosterDirectoryPromise = Promise.all([
+      getAll('hff_players','id,first_name,last_name,birth_date'),
+      getAll('hff_player_guardians','player_id,guardian_email,guardian_name'),
+      getAll('hff_house_league_registrations','order_id,player_id,season'),
+      getAll('registration_tracking_v1','registration_key,refunded'),
+      getAll('orders','id,status,order_type')
+    ]).then(([players,guardians,registrations,tracking,orders]) => {
+      const paid = new Set(orders.filter(o => o.status === 'paid' && o.order_type === 'registration').map(o => o.id));
+      const refunded = new Set(tracking.filter(t => t.refunded === true).map(t => t.registration_key));
+      const eligible = new Map();
+      for (const r of registrations) {
+        if (!paid.has(r.order_id) || refunded.has(r.order_id)) continue;
+        if (!eligible.has(Number(r.season))) eligible.set(Number(r.season), new Set());
+        eligible.get(Number(r.season)).add(r.player_id);
+      }
+      const guardiansByPlayer = new Map();
+      for (const g of guardians) {
+        if (!guardiansByPlayer.has(g.player_id)) guardiansByPlayer.set(g.player_id, []);
+        guardiansByPlayer.get(g.player_id).push(g);
+      }
+      return {players, guardiansByPlayer, eligible};
+    }).catch(e => { rosterDirectoryPromise = null; throw e; });
+  }
+  return rosterDirectoryPromise;
+}
+function candidatesForTeam(directory, team, query) {
+  const terms = norm(query).split(/\s+/).filter(Boolean);
+  if (!team || !terms.length) return [];
+  const eligible = directory.eligible.get(Number(team.season)) || new Set();
+  return directory.players.filter(p => {
+    if (requiresPaidRegistration(team) && !eligible.has(p.id)) return false;
+    const name = norm(playerFullName(p));
+    return terms.every(term => name.includes(term));
+  }).sort((a,b) => playerFullName(a).localeCompare(playerFullName(b)) || String(a.birth_date||'').localeCompare(String(b.birth_date||'')) || a.id.localeCompare(b.id));
+}
+function guardianDetails(directory, id) {
+  const gs = directory.guardiansByPlayer.get(id) || [];
+  return {
+    emails: [...new Set(gs.map(g=>g.guardian_email).filter(Boolean))].join(', '),
+    names: [...new Set(gs.map(g=>g.guardian_name).filter(Boolean))].join(', ')
+  };
+}
+function clearRosterSelection(id) {
+  $('existing-guardian-email-'+id).value = '';
+  $('existing-guardian-name-'+id).value = '';
+  $('existing-add-'+id).disabled = true;
+}
+window.searchRosterPlayers = async id => {
+  const search = $('player-search-'+id), select = $('player-choice-'+id), out = $('existing-status-'+id);
+  const revision = (playerSearchRevision.get(id)||0)+1;
+  playerSearchRevision.set(id,revision);
+  clearRosterSelection(id);
+  select.innerHTML = '<option value="">Choose a player</option>';
+  select.disabled = true;
+  if (!search.value.trim()) { out.textContent = ''; return; }
+  out.textContent = 'Looking up players…';
+  try {
+    const directory = await rosterDirectory();
+    if (playerSearchRevision.get(id)!==revision || $('player-search-'+id)!==search) return;
+    const team = rosterTeamById.get(id);
+    const matches = candidatesForTeam(directory,team,search.value);
+    for (const p of matches) {
+      const g = guardianDetails(directory,p.id);
+      const label = playerFullName(p) + (g.emails ? ' · '+g.emails : ' · No guardian email') + (p.birth_date ? ' · '+p.birth_date : '');
+      select.add(new Option(label,p.id));
+    }
+    if (!matches.length) {
+      out.textContent = requiresPaidRegistration(team) ? 'No matching paid registration for this season.' : 'No matching player.';
+      return;
+    }
+    select.disabled = false;
+    const exact = matches.filter(p=>norm(playerFullName(p))===norm(search.value));
+    if (exact.length===1 || (matches.length===1 && exact.length===0)) {
+      select.value = (exact[0]||matches[0]).id;
+      await window.selectRosterPlayer(id);
+    } else {
+      out.textContent = matches.length+' matches. Choose the correct player from the list.';
+    }
+  } catch(e) {
+    if (playerSearchRevision.get(id)===revision && $('player-search-'+id)===search) out.textContent = 'Player lookup failed: '+e.message;
+  }
+};
+window.selectRosterPlayer = async id => {
+  const select = $('player-choice-'+id), chosen = select.value, out = $('existing-status-'+id);
+  clearRosterSelection(id);
+  if (!chosen) { out.textContent = 'Choose a player.'; return; }
+  try {
+    const directory = await rosterDirectory();
+    if ($('player-choice-'+id)!==select || select.value!==chosen) return;
+    const p = candidatesForTeam(directory,rosterTeamById.get(id),$('player-search-'+id).value).find(p=>p.id===chosen);
+    if (!p) { out.textContent = 'Choose an eligible player.'; return; }
+    const g = guardianDetails(directory,p.id);
+    $('existing-guardian-email-'+id).value = g.emails;
+    $('existing-guardian-name-'+id).value = g.names;
+    $('existing-add-'+id).disabled = false;
+    out.textContent = playerFullName(p)+' selected.';
+  } catch(e) { out.textContent = 'Player lookup failed: '+e.message; }
+};
+window.addExistingPlayer = async id => {
+  const select = $('player-choice-'+id), button = $('existing-add-'+id), out = $('existing-status-'+id);
+  const team = rosterTeamById.get(id), chosen = select.value;
+  if (button.disabled || !team || !chosen) return;
+  button.disabled = true;
+  try {
+    const directory = await rosterDirectory();
+    const player = candidatesForTeam(directory,team,$('player-search-'+id).value).find(p=>p.id===chosen);
+    if (!player) throw Error('Choose an eligible player.');
+    const message = 'Assign '+playerFullName(player)+' to '+team.team_name+' ('+team.season+')?'+
+      (requiresPaidRegistration(team) ? '\n\nIf assigned to another House League team this season, this moves the player to the new team.' : '');
+    if (!confirm(message)) { button.disabled=false; return; }
+    out.textContent = 'Saving assignment…';
+    const {error} = await sb.rpc('hff_assign_existing_player_to_team',{
+      p_team_id:id,p_player_id:chosen,p_jersey_number:$('existing-jersey-'+id).value.trim()||null
+    });
+    if(error) throw error;
+    await loadTeams();
+    const panel = $('team-'+id);
+    if (panel) {
+      panel.classList.remove('hidden');
+      $('existing-status-'+id).textContent = playerFullName(player)+' assigned successfully.';
+      if ($('rep-settings-'+id)) await loadRepRegistrationSettings(id);
+    }
+  } catch(e) {
+    out.textContent = e.message;
+    button.disabled = false;
+  }
+};
+function renderPlayerPicker(t) {
+  if (t.active === false) return '<div class="full small">This team is inactive. Player assignments are unavailable.</div>';
+  return `<div class="full"><h3>Add Player</h3><p class="small">${requiresPaidRegistration(t) ? 'Search paid House League registrations for '+esc(t.season)+'.' : 'Search existing My HFF player profiles.'} Select the player and their guardian information fills automatically.</p></div>
+  <div><label for="player-search-${t.id}">Player Name</label><input id="player-search-${t.id}" placeholder="Start typing a name" autocomplete="off" oninput="searchRosterPlayers('${t.id}')"></div>
+  <div><label for="player-choice-${t.id}">Matching Players</label><select id="player-choice-${t.id}" onchange="selectRosterPlayer('${t.id}')" disabled><option value="">Choose a player</option></select></div>
+  <div><label for="existing-guardian-name-${t.id}">Guardian Name</label><input id="existing-guardian-name-${t.id}" readonly></div>
+  <div><label for="existing-guardian-email-${t.id}">Guardian Email</label><input id="existing-guardian-email-${t.id}" readonly></div>
+  <div><label for="existing-jersey-${t.id}">Jersey Number</label><input id="existing-jersey-${t.id}" maxlength="32" placeholder="Optional — leave blank to keep existing"></div>
+  <div class="row" style="align-items:end"><button id="existing-add-${t.id}" class="btn" onclick="addExistingPlayer('${t.id}')" disabled>Add Player</button></div>
+  <div class="full status" id="existing-status-${t.id}" role="status" aria-live="polite"></div>`;
+}
+
+async function loadTeams(){rosterDirectoryPromise=null;playerSearchRevision.clear();rosterTeamById.clear();const {data,error}=await sb.from('hff_teams').select('*').order('season',{ascending:false}).order('program').order('team_name');if(error){$('teams').innerHTML=`<div class="status">${esc(error.message)}</div>`;return}if(!data?.length){$('teams').innerHTML='<div class="status">No teams created yet.</div>';return}rosterTeamById=new Map(data.map(t=>[t.id,t]));let html='';for(const t of data){const [{data:tp},{data:staff},{data:teamPage}]=await Promise.all([sb.from('hff_team_players').select('id,player_id,jersey_number,active,hff_players(id,first_name,last_name)').eq('team_id',t.id),sb.from('hff_team_staff').select('*').eq('team_id',t.id),sb.from('hff_team_pages').select('logo_url').eq('team_id',t.id).maybeSingle()]);let players=(tp||[]).filter(p=>p.active!==false);let guardians=[];if(players.length){const ids=players.map(x=>x.player_id);const {data:g}=await sb.from('hff_player_guardians').select('*').in('player_id',ids);guardians=g||[]}const connected=guardians.filter(g=>g.user_id).length;const pending=guardians.filter(g=>!g.user_id).length;html+=`<div class="team"><div class="teamtop" onclick="toggleTeam('${t.id}')"><div><h3>${esc(t.team_name)}</h3><div class="small">${t.season} · ${t.program==='rep'?'Hanover Hustle / Rep':'House League'}${t.division?' · '+esc(t.division):''}${t.gender?' · '+esc(t.gender):''}</div><div class="summary">${players.length} player${players.length===1?'':'s'} · ${connected} connected · ${pending} invitation${pending===1?'':'s'} needed</div></div><span class="badge">Manage</span></div><div class="teamdetail hidden" id="team-${t.id}">${renderTeam(t,players,guardians,staff||[],teamPage?.logo_url||'',!!tp?.length)}</div></div>`} $('teams').innerHTML=html}
+function renderTeam(t,players,guardians,staff,logoUrl,hasAnyMembership){const playerRows=players.map(p=>{const gs=guardians.filter(g=>g.player_id===p.player_id);return `<div class="member"><div><b>${esc(p.hff_players?.first_name)} ${esc(p.hff_players?.last_name||'')}</b>${p.jersey_number?` <span class="badge">#${esc(p.jersey_number)}</span>`:''}<div class="small">${gs.map(g=>`${esc(g.guardian_email)} <span class="${g.user_id?'connected':'pending'}">${g.user_id?'Connected':'No account'}</span>`).join('<br>')||'No guardian email'}</div></div></div>`}).join('')||'<div class="small">No players yet.</div>';const staffRows=staff.map(s=>`<div class="member ${s.active===false?'inactive':''}"><div><b>${esc(s.display_name)}</b> <span class="badge">${s.active===false?'Inactive':esc(s.role.replace('_',' '))}</span><div class="small">${esc(s.email)} · <span class="${s.user_id?'connected':'pending'}">${s.user_id?'Connected':'No account'}</span></div></div><div class="staffactions"><select aria-label="Staff role" id="role-${s.id}" ${s.active===false?'disabled':''}><option value="coach" ${s.role==='coach'?'selected':''}>Coach</option><option value="assistant_coach" ${s.role==='assistant_coach'?'selected':''}>Assistant Coach</option><option value="manager" ${s.role==='manager'?'selected':''}>Manager</option></select><button class="btn light" onclick="updateStaffRole('${s.id}')" ${s.active===false?'disabled':''}>Save Role</button><button class="btn ${s.active===false?'light':'danger'}" onclick="setStaffActive('${s.id}',${s.active===false?'true':'false'})">${s.active===false?'Reactivate':'Remove'}</button></div></div>`).join('')||'<div class="small">No staff yet.</div>';return `<div class="grid"><div class="full"><h3>Team Logo</h3>${logoUrl?`<img src="${esc(logoUrl)}" alt="${esc(t.team_name)} logo" style="max-width:150px;max-height:100px;object-fit:contain;display:block;margin:8px 0">`:'<div class="small">No custom logo. The standard Hustle logo is being used.</div>'}<label>Choose replacement logo</label><input type="file" accept="image/*" id="logo-${t.id}"><div class="row" style="margin-top:8px"><button class="btn light" onclick="saveExistingTeamLogo('${t.id}')">Save Logo</button>${logoUrl?`<button class="btn danger" onclick="removeExistingTeamLogo('${t.id}')">Remove Logo</button>`:''}</div><div class="status" id="logo-status-${t.id}"></div></div>${t.program==='rep'?`<div class="full"><hr><h3>Hanover Hustle Registration Settings</h3><p class="small">Control tryout applications and official team registration for this team. Both stages are closed until explicitly opened.</p><div id="rep-settings-${t.id}" class="status">Expand this team to load settings.</div></div>`:''}${renderPlayerPicker(t)}${!requiresPaidRegistration(t)&&t.active!==false?`<details class="full"><summary>Create a new player (only if not listed)</summary><div class="grid"><div><label>Player First Name</label><input id="pf-${t.id}"></div><div><label>Player Last Name</label><input id="pl-${t.id}"></div><div><label>Guardian Name</label><input id="gn-${t.id}" placeholder="Optional"></div><div><label>Guardian Email</label><input id="ge-${t.id}" type="email"></div><div><label>Jersey Number</label><input id="jn-${t.id}" placeholder="Optional"></div><div class="row" style="align-items:end"><button class="btn" onclick="addPlayer('${t.id}')">Create and Assign Player</button></div><div class="full status" id="ps-${t.id}"></div></div></details>`:''}<div class="full"><h3>Players</h3>${playerRows}</div><div class="full"><hr><h3>Add Team Staff</h3></div><div><label>Name</label><input id="sn-${t.id}"></div><div><label>Email</label><input id="se-${t.id}" type="email"></div><div><label>Role</label><select id="sr-${t.id}"><option value="coach">Coach</option><option value="assistant_coach">Assistant Coach</option><option value="manager">Manager</option></select></div><div class="row" style="align-items:end"><button class="btn" onclick="addStaff('${t.id}')">Add Staff</button></div><div class="full status" id="ss-${t.id}"></div><div class="full"><h3>Staff</h3>${staffRows}</div><div class="full"><hr><h3>Delete Team</h3><p class="small">Permanently remove this team and its team-page settings. To protect player and staff records, deletion is available only when the team has no player assignments and no staff records. Player profiles and guardian records are never deleted.</p><button class="btn danger" onclick="deleteTeam('${t.id}')" ${hasAnyMembership||staff.length?'disabled title="Remove all player and staff assignments before deleting this team."':''}>Delete Team</button><div class="status" id="delete-status-${t.id}"></div></div></div>`}
 window.saveExistingTeamLogo=async teamId=>{const file=$('logo-'+teamId)?.files?.[0],out=$('logo-status-'+teamId);if(!file){out.textContent='Choose an image first.';return}out.textContent='Uploading logo…';try{await saveTeamLogo(teamId,file);out.textContent='Team logo saved and published.';loadTeams()}catch(e){out.textContent=e.message}};
 window.removeExistingTeamLogo=async teamId=>{if(!confirm('Remove this team logo and use the standard Hustle logo?'))return;const out=$('logo-status-'+teamId);out.textContent='Removing…';try{await saveTeamLogo(teamId,null);out.textContent='Team logo removed.';loadTeams()}catch(e){out.textContent=e.message}};
 window.deleteTeam=async teamId=>{
@@ -116,7 +266,7 @@ window.saveRepRegistrationSettings=async teamId=>{
   out.textContent='Settings saved successfully.';
  }catch(e){out.textContent='Could not save: '+e.message}
 };
-window.addPlayer=async team=>{const first=$('pf-'+team).value.trim(),last=$('pl-'+team).value.trim(),email=$('ge-'+team).value.trim().toLowerCase(),gname=$('gn-'+team).value.trim(),jersey=$('jn-'+team).value.trim();const out=$('ps-'+team);if(!first||!email){out.textContent='Player first name and guardian email are required.';return}out.textContent='Adding…';const {data:p,error:pe}=await sb.from('hff_players').insert({first_name:first,last_name:last||null}).select().single();if(pe){out.textContent=pe.message;return}const {data:prof}=await sb.from('hff_profiles').select('user_id').eq('email',email).maybeSingle();const {error:ge}=await sb.from('hff_player_guardians').insert({player_id:p.id,user_id:prof?.user_id||null,guardian_email:email,guardian_name:gname||null});if(ge){out.textContent=ge.message;return}const {error:te}=await sb.from('hff_team_players').insert({team_id:team,player_id:p.id,jersey_number:jersey||null});if(te){out.textContent=te.message;return}out.textContent=prof?'Player added and account connected.':'Player added. Guardian does not have an HFF account yet.';loadTeams()};
+window.addPlayer=async team=>{if(!rosterTeamById.get(team)||requiresPaidRegistration(rosterTeamById.get(team))||rosterTeamById.get(team).active===false)return;const first=$('pf-'+team).value.trim(),last=$('pl-'+team).value.trim(),email=$('ge-'+team).value.trim().toLowerCase(),gname=$('gn-'+team).value.trim(),jersey=$('jn-'+team).value.trim();const out=$('ps-'+team);if(!first||!email){out.textContent='Player first name and guardian email are required.';return}out.textContent='Checking for an existing player…';try{const d=await rosterDirectory();const names=d.players.filter(p=>norm(playerFullName(p))===norm([first,last].filter(Boolean).join(' ')));if(names.some(p=>(d.guardiansByPlayer.get(p.id)||[]).some(g=>norm(g.guardian_email)===email))){out.textContent='This player already exists. Use the player search above.';return}if(names.length&&!confirm('A player with this name already exists. Create a distinct new player only if you are sure?')){out.textContent='No player created.';return}}catch(e){out.textContent=e.message;return}out.textContent='Adding…';const {data:p,error:pe}=await sb.from('hff_players').insert({first_name:first,last_name:last||null}).select().single();if(pe){out.textContent=pe.message;return}const {data:prof}=await sb.from('hff_profiles').select('user_id').eq('email',email).maybeSingle();const {error:ge}=await sb.from('hff_player_guardians').insert({player_id:p.id,user_id:prof?.user_id||null,guardian_email:email,guardian_name:gname||null});if(ge){out.textContent=ge.message;return}const {error:te}=await sb.from('hff_team_players').insert({team_id:team,player_id:p.id,jersey_number:jersey||null});if(te){out.textContent=te.message;return}out.textContent=prof?'Player added and account connected.':'Player added. Guardian does not have an HFF account yet.';loadTeams()};
 window.addStaff=async team=>{
  const name=$('sn-'+team).value.trim(),email=$('se-'+team).value.trim().toLowerCase(),role=$('sr-'+team).value,out=$('ss-'+team);
  if(!name||!email){out.textContent='Name and email are required.';return}
@@ -167,13 +317,13 @@ function makeTemplate(){if(typeof XLSX==='undefined'){alert('Excel library could
 $('downloadTemplate').onclick=makeTemplate;
 function parseTeam(r){const season=Number(cell(r,'Season'));const program=normalizedProgram(r.Program);const team_name=cell(r,'Team'),division=cell(r,'Division')||null,gender=cell(r,'Gender')||null;if(!Number.isInteger(season)||season<2025||season>2100||!program||!team_name)throw Error('Valid Season, Program (House or Rep), and Team are required.');return {season,program,team_name,division,gender}}
 function formatRowError(sheet,row,msg){return `${sheet} row ${row}: ${msg}`}
-async function getAll(table,columns){let rows=[];for(let start=0;;start+=1000){const {data,error}=await sb.from(table).select(columns).range(start,start+999);if(error)throw Error(`${table}: ${error.message}`);rows.push(...(data||[]));if(!data||data.length<1000)break}return rows}
+async function getAll(table,columns){const key={hff_house_league_registrations:'order_id',registration_tracking_v1:'registration_key',hff_profiles:'user_id'}[table]||'id';let rows=[];for(let start=0;;start+=1000){const {data,error}=await sb.from(table).select(columns).order(key).range(start,start+999);if(error)throw Error(`${table}: ${error.message}`);rows.push(...(data||[]));if(!data||data.length<1000)break}return rows}
 async function prepareImport(file){if(typeof XLSX==='undefined')throw Error('Excel library did not load.');const bytes=await file.arrayBuffer(),w=XLSX.read(bytes,{type:'array',cellDates:false});if(!w.Sheets.Players&&!w.Sheets.Coaches)throw Error('Workbook needs a Players or Coaches sheet. Download the template.');const parseSheet=name=>w.Sheets[name]?XLSX.utils.sheet_to_json(w.Sheets[name],{defval:'',raw:true}).filter(r=>Object.values(r).some(v=>clean(v))):[];
 const inputs=[...parseSheet('Players').map((r,i)=>({sheet:'Players',line:i+2,r})),...parseSheet('Coaches').map((r,i)=>({sheet:'Coaches',line:i+2,r}))];if(!inputs.length)throw Error('No roster rows found.');if(inputs.length>1000)throw Error('Please import no more than 1,000 rows at a time.');
 const [teams,players,guardians,links,staff,profiles]=await Promise.all([getAll('hff_teams','*'),getAll('hff_players','id,first_name,last_name,birth_date'),getAll('hff_player_guardians','id,player_id,user_id,guardian_email,guardian_name'),getAll('hff_team_players','id,team_id,player_id,active,jersey_number'),getAll('hff_team_staff','id,team_id,email,user_id,active,role'),getAll('hff_profiles','user_id,email')]);
-const plan=[],issues=[],seen=new Set(),teamKeys=new Set();for(const x of inputs){try{const t=parseTeam(x.r),tk=teamKey(t);teamKeys.add(tk);const teamMatches=teams.filter(y=>teamKey(y)===tk);if(teamMatches.length>1)throw Error('Multiple existing teams match; resolve manually.');const existingTeam=teamMatches[0]||null;
+const directory=await rosterDirectory();const plan=[],issues=[],seen=new Set(),teamKeys=new Set(),seenHousePlayers=new Set();for(const x of inputs){try{const t=parseTeam(x.r),tk=teamKey(t);teamKeys.add(tk);const teamMatches=teams.filter(y=>teamKey(y)===tk);if(teamMatches.length>1)throw Error('Multiple existing teams match; resolve manually.');const existingTeam=teamMatches[0]||null;
 if(x.sheet==='Players'){const first=cell(x.r,'Player First Name'),last=cell(x.r,'Player Last Name'),email=norm(x.r['Guardian Email']),dobRaw=x.r['Birth Date'],dob=dateCell(dobRaw),guardianName=cell(x.r,'Guardian Name'),jersey=cell(x.r,'Jersey Number');if(!first||!last||!email||!email.includes('@'))throw Error('Player first/last name and valid guardian email are required.');if(dobRaw&&!dob)throw Error('Birth Date must be YYYY-MM-DD or an Excel date.');const signature=`P|${tk}|${norm(first)}|${norm(last)}|${email}`;if(seen.has(signature))throw Error('Duplicate player row in workbook.');seen.add(signature);
-const possible=guardians.filter(g=>norm(g.guardian_email)===email).map(g=>players.find(p=>p.id===g.player_id)).filter(p=>p&&norm(p.first_name)===norm(first)&&norm(p.last_name)===norm(last));const unique=[...new Map(possible.map(p=>[p.id,p])).values()];if(unique.length>1)throw Error('More than one existing player matches this guardian and name; review manually.');if(unique.length===1&&dob&&unique[0].birth_date&&unique[0].birth_date!==dob)throw Error('Existing player has a different birth date; review manually.');const player=unique[0]||null;const membership=player&&existingTeam?links.find(l=>l.team_id===existingTeam.id&&l.player_id===player.id):null;plan.push({...x,kind:'player',team:t,existingTeam,first,last,email,dob,guardianName,jersey,player,membership,action:membership?(membership.active===false?'Reactivate player assignment':'Already assigned'):(player?'Assign returning player':'Create player and assign')});
+const possible=guardians.filter(g=>norm(g.guardian_email)===email).map(g=>players.find(p=>p.id===g.player_id)).filter(p=>p&&norm(p.first_name)===norm(first)&&norm(p.last_name)===norm(last));const unique=[...new Map(possible.map(p=>[p.id,p])).values()];if(unique.length>1)throw Error('More than one existing player matches this guardian and name; review manually.');if(unique.length===1&&dob&&unique[0].birth_date&&unique[0].birth_date!==dob)throw Error('Existing player has a different birth date; review manually.');const player=unique[0]||null;if(requiresPaidRegistration(t)){if(!player||!(directory.eligible.get(Number(t.season))||new Set()).has(player.id))throw Error('No matching paid registration for this House League season. Use an existing registered player.');const playerSeason=player.id+'|'+t.season;if(seenHousePlayers.has(playerSeason))throw Error('Player appears more than once for this House League season.');seenHousePlayers.add(playerSeason)}const membership=player&&existingTeam?links.find(l=>l.team_id===existingTeam.id&&l.player_id===player.id):null;plan.push({...x,kind:'player',team:t,existingTeam,first,last,email,dob,guardianName,jersey,player,membership,action:requiresPaidRegistration(t)?'Assign registered player (moves existing House League assignment)':membership?(membership.active===false?'Reactivate player assignment':'Already assigned'):(player?'Assign returning player':'Create player and assign')});
 }else{const name=cell(x.r,'Coach Name'),email=norm(x.r['Coach Email']),role=norm(x.r.Role).replace(/\s+/g,'_');if(!name||!email||!email.includes('@'))throw Error('Coach name and valid email required.');if(!['coach','assistant_coach','manager'].includes(role))throw Error('Role must be coach, assistant_coach, or manager.');const signature=`C|${tk}|${email}`;if(seen.has(signature))throw Error('Duplicate coach row in workbook.');seen.add(signature);const matches=existingTeam?staff.filter(s=>s.team_id===existingTeam.id&&norm(s.email)===email):[];if(matches.length>1)throw Error('Multiple staff assignments found; review manually.');const assignment=matches[0]||null;plan.push({...x,kind:'coach',team:t,existingTeam,name,email,role,assignment,action:assignment?(assignment.active===false?'Reactivate coach assignment':'Already assigned (no role change)'):'Add coach'});}
 }catch(e){issues.push(formatRowError(x.sheet,x.line,e.message))}}
 // Never partially import a workbook with validation or ambiguity errors.
@@ -184,7 +334,8 @@ $('cancelImport').onclick=()=>{importPlan=null;$('rosterFile').value='';$('impor
 async function checked(promise,description){const r=await promise;if(r.error)throw Error(`${description}: ${r.error.message}`);return r.data}
 $('confirmImport').onclick=async()=>{if(importBusy||!importPlan||importPlan.issues.length)return;if(!confirm(`Import ${importPlan.plan.length} roster rows? Existing records will not be deleted.`))return;importBusy=true;$('confirmImport').disabled=true;$('rosterFile').disabled=true;const p=importPlan,teamMap=new Map(p.teams.map(t=>[teamKey(t),t])),results=[],errors=[];let success=0;
 for(const x of p.plan){try{const tk=teamKey(x.team);let t=teamMap.get(tk);if(!t){t=await checked(sb.from('hff_teams').insert(x.team).select('*').single(),'Create team');teamMap.set(tk,t)}
-if(x.kind==='player'){let player=x.player;if(!player){const candidates=p.guardians.filter(g=>norm(g.guardian_email)===x.email).map(g=>p.players.find(q=>q.id===g.player_id)).filter(q=>q&&norm(q.first_name)===norm(x.first)&&norm(q.last_name)===norm(x.last));const uniq=[...new Map(candidates.map(q=>[q.id,q])).values()];if(uniq.length>1)throw Error('Ambiguous player match after earlier rows');if(uniq.length===1){player=uniq[0];if(x.dob&&player.birth_date&&player.birth_date!==x.dob)throw Error('Birth date mismatch')}else{player=await checked(sb.from('hff_players').insert({first_name:x.first,last_name:x.last,birth_date:x.dob}).select('id,first_name,last_name,birth_date').single(),'Create player');p.players.push(player)}}
+if(x.kind==='player'&&requiresPaidRegistration(t)){if(!x.player)throw Error('An existing registered player is required');await checked(sb.rpc('hff_assign_existing_player_to_team',{p_team_id:t.id,p_player_id:x.player.id,p_jersey_number:x.jersey||null}),'Assign registered player');
+}else if(x.kind==='player'){let player=x.player;if(!player){const candidates=p.guardians.filter(g=>norm(g.guardian_email)===x.email).map(g=>p.players.find(q=>q.id===g.player_id)).filter(q=>q&&norm(q.first_name)===norm(x.first)&&norm(q.last_name)===norm(x.last));const uniq=[...new Map(candidates.map(q=>[q.id,q])).values()];if(uniq.length>1)throw Error('Ambiguous player match after earlier rows');if(uniq.length===1){player=uniq[0];if(x.dob&&player.birth_date&&player.birth_date!==x.dob)throw Error('Birth date mismatch')}else{player=await checked(sb.from('hff_players').insert({first_name:x.first,last_name:x.last,birth_date:x.dob}).select('id,first_name,last_name,birth_date').single(),'Create player');p.players.push(player)}}
 let g=p.guardians.find(q=>q.player_id===player.id&&norm(q.guardian_email)===x.email);if(!g){const profile=p.profiles.find(q=>norm(q.email)===x.email);g=await checked(sb.from('hff_player_guardians').insert({player_id:player.id,guardian_email:x.email,guardian_name:x.guardianName||null,user_id:profile?.user_id||null}).select('id,player_id,guardian_email,user_id').single(),'Connect guardian');p.guardians.push(g)}
 let link=p.links.find(q=>q.team_id===t.id&&q.player_id===player.id);if(!link){link=await checked(sb.from('hff_team_players').insert({team_id:t.id,player_id:player.id,jersey_number:x.jersey||null,active:true}).select('id,team_id,player_id,active').single(),'Assign player');p.links.push(link)}else if(link.active===false){await checked(sb.from('hff_team_players').update({active:true}).eq('id',link.id),'Reactivate player');link.active=true}
 }else{let a=p.staff.find(q=>q.team_id===t.id&&norm(q.email)===x.email);if(!a){const profile=p.profiles.find(q=>norm(q.email)===x.email);a=await checked(sb.from('hff_team_staff').insert({team_id:t.id,email:x.email,display_name:x.name,role:x.role,user_id:profile?.user_id||null,active:true}).select('id,team_id,email,active,role').single(),'Add coach');p.staff.push(a)}else if(a.active===false){await checked(sb.from('hff_team_staff').update({active:true,role:x.role,display_name:x.name}).eq('id',a.id),'Reactivate coach');a.active=true}}

@@ -689,12 +689,18 @@
       const needsReview = row.rosterWarning && !row.rosterTeamId;
       let options = needsReview ? '<option value="__review" selected>Review assignment</option>' : '';
       options += '<option value=""' + (!needsReview && !row.rosterTeamId ? ' selected' : '') + '>Unassigned</option>';
-      for (const t of houseTeamsForSeason(row.season)) {
+      const teams = houseTeamsForSeason(row.season);
+      const division = String(row.division || '').trim().toLowerCase();
+      const matching = teams.filter(t => division && String(t.division || '').trim().toLowerCase() === division);
+      const others = teams.filter(t => !matching.includes(t));
+      const renderOption = t => {
         const isCurrent = t.id === row.rosterTeamId;
         const disabled = row.refunded && !isCurrent ? ' disabled' : '';
-        options += '<option value="' + escapeHtml(t.id) + '"' + (isCurrent ? ' selected' : '') +
+        return '<option value="' + escapeHtml(t.id) + '"' + (isCurrent ? ' selected' : '') +
           disabled + '>' + escapeHtml(t.team_name + ' · ' + t.division) + '</option>';
-      }
+      };
+      if (matching.length) options += '<optgroup label="' + escapeHtml(row.division + ' teams') + '">' + matching.map(renderOption).join('') + '</optgroup>';
+      if (others.length) options += '<optgroup label="' + (matching.length ? 'Other divisions' : 'Available teams') + '">' + others.map(renderOption).join('') + '</optgroup>';
       return options;
     }
 
