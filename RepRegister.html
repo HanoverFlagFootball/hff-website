@@ -192,7 +192,7 @@
           <div class="form-row"><label for="signatureDate">Date <span class="required">*</span></label><input id="signatureDate" type="date" required></div>
         </div></div>
         <div class="total-row"><span>Registration Total</span><strong id="totalFee">$0.00</strong></div>
-        <div class="submit-row"><button class="submit-btn" type="submit">Preview Registration</button><p class="small-note">Preview only: no application is saved and no payment is collected.</p></div>
+        <div class="submit-row"><button class="submit-btn" type="submit">Continue to Payment</button><p class="small-note" id="submitNote">For free tryouts, your application will be submitted immediately.</p></div>
       </form>
       <div id="result" class="result-panel" hidden aria-live="polite"></div>
     </div>
@@ -229,6 +229,7 @@
     function updateTotal() {
       const total = chosenTeams().reduce((sum, team) => sum + (isTeamRegistration ? team.teamFeeCents : team.tryoutFeeCents), 0);
       byId('totalFee').textContent = money(total);
+      byId('registrationForm').querySelector('button[type="submit"]').textContent = total > 0 ? 'Continue to Payment' : 'Submit Tryout Application';
     }
     function renderTeams() {
       const dob = byId('playerDob').value;
@@ -272,25 +273,83 @@
     // Ensure local date is correctly formatted across browser locales.
     const now = new Date();
     byId('signatureDate').value = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
-    byId('registrationForm').addEventListener('submit', e => {
+    byId('registrationForm').addEventListener('submit', async e => {
       e.preventDefault();
       const form = e.currentTarget;
       if (!form.reportValidity()) return;
-       if (!teamsLoaded) { alert('Team registration settings are unavailable. Please try again later.'); return; }
-      if (!byId('liabilityWaiver').checked || !byId('riskAck').checked || !byId('photoConsent').checked) { alert('Please accept all three waivers and acknowledgements.'); return; }
-      if (isTeamRegistration && (!byId('shirtSize').value || !byId('jerseyNumber').value.trim())) { alert('Please enter jersey size and preferred number.'); return; }
+      if (!teamsLoaded) { alert('Team registration settings are unavailable. Please try again later.'); return; }
+      if (!byId('liabilityWaiver').checked || !byId('riskAck').checked || !byId('photoConsent').checked) {
+        alert('Please accept all three waivers and acknowledgements.'); return;
+      }
       const teams = chosenTeams();
       if (!teams.length) { alert('Please select at least one eligible team.'); return; }
+      if (teams.some(t => !t.tryoutsOpen || !qualifies(t, byId('playerDob').value, byId('playerSex').value))) {
+        alert('One or more teams are no longer available for this player.'); return;
+      }
+      const button = form.querySelector('button[type="submit"]');
       const result = byId('result');
-      const total = teams.reduce((sum,t)=>sum+(isTeamRegistration?t.teamFee:t.tryoutFee),0);
-      result.hidden = false;
-      result.replaceChildren();
-      const heading = document.createElement('h2'); heading.textContent = 'Registration Preview — NOT SUBMITTED';
-      const info = document.createElement('p'); info.textContent = `${byId('playerFirstName').value.trim()} ${byId('playerLastName').value.trim()} — ${teams.map(t=>t.name).join(', ')} — ${money(total)}`;
-      const warning = document.createElement('p'); warning.textContent = 'This is a preview only. No application was saved, no spot was reserved, and no payment was taken.';
-      result.append(heading, info, warning);
-      result.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      button.disabled = true;
+      const originalText = button.textContent;
+      button.textContent = 'Processing...';
+      result.hidden = true;
+      try {
+        const response = await fetch(`${API_BASE}/rep/apply`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            guardianName: byId('parentName').value.trim(),
+            guardianEmail: byId('parentEmail').value.trim(),
+            guardianPhone: byId('parentPhone').value.trim(),
+            playerFirstName: byId('playerFirstName').value.trim(),
+            playerLastName: byId('playerLastName').value.trim(),
+            playerBirthDate: byId('playerDob').value,
+            playerSex: byId('playerSex').value,
+            teamIds: teams.map(t => t.id),
+            healthNotes: byId('healthConcerns').value.trim(),
+            waiverAccepted: byId('liabilityWaiver').checked,
+            riskAcknowledged: byId('riskAck').checked,
+            photoPermission: byId('photoConsent').checked,
+            guardianSignature: byId('signatureName').value.trim()
+          })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.ok) throw new Error(data.error || 'Unable to submit your application.');
+        if (data.paymentRequired) {
+          if (!data.checkoutUrl || !/^https:\/\//i.test(data.checkoutUrl)) throw new Error('Payment checkout is unavailable. Please contact Hanover Flag Football.');
+          window.location.assign(data.checkoutUrl);
+          return;
+        }
+        result.replaceChildren();
+        const heading = document.createElement('h2');
+        heading.textContent = 'Tryout Application Submitted';
+        const info = document.createElement('p');
+        info.textContent = 'Your Hanover Hustle tryout application has been received.';
+        result.append(heading, info);
+        result.hidden = false;
+        form.hidden = true;
+        result.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } catch (error) {
+        result.replaceChildren();
+        const info = document.createElement('p');
+        info.textContent = error.message || 'Unable to submit your application. Please try again.';
+        result.append(info);
+        result.hidden = false;
+        result.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } finally {
+        button.disabled = false;
+        button.textContent = originalText;
+      }
     });
+    if (params.get('payment') === 'success') {
+      const result = byId('result');
+      result.hidden = false;
+      result.textContent = 'Thank you. Your payment was submitted. Your tryout application will be confirmed once payment processing is complete.';
+      byId('registrationForm').hidden = true;
+    } else if (params.get('payment') === 'cancelled') {
+      const result = byId('result');
+      result.hidden = false;
+      result.textContent = 'Payment was cancelled. Your application is not yet complete. Please contact Hanover Flag Football if you need help restarting checkout.';
+    }
     const sponsorTrack = byId('sponsorTrack');
     if (sponsorTrack) setInterval(() => { if (sponsorTrack.firstElementChild) sponsorTrack.append(sponsorTrack.firstElementChild); }, 5000);
     async function loadTeams() {

@@ -421,21 +421,38 @@
     .header-link { text-decoration:none; display:inline-flex; align-items:center; }
     .builder-filters { gap:8px; flex-wrap:wrap; align-items:center; }
     .builder-filters label { display:flex; flex-direction:column; gap:4px; color:var(--muted); font-size:.77rem; font-weight:700; }
-    .builder-panel { border:1px solid var(--line); border-radius:16px; background:var(--panel); padding:16px; margin-bottom:18px; }
-    .builder-panel h2 { margin:0 0 5px; font-size:1.2rem; }
-    .builder-panel p { color:var(--muted); font-size:.82rem; margin:0 0 12px; }
-    .builder-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; }
-    .builder-team { background:#181818; border:1px solid #393939; border-radius:10px; padding:13px; }
-    .builder-team h3 { font-size:1rem; margin:0 0 10px; }
-    .builder-team dl { display:grid; grid-template-columns:1fr auto; gap:6px 9px; margin:0; font-size:.83rem; }
-    .builder-team dt { color:#c8c8c8; }
-    .builder-team dd { margin:0; font-weight:700; text-align:right; }
-    .builder-team .builder-count { font-size:1.3rem; }
-    .builder-team .coach-missing { color:#f1c466; }
-    .builder-detail { display:block; font-size:.78rem; color:var(--muted); margin-top:4px; overflow-wrap:anywhere; }
+    /* Match the light shared site theme; all summary labels and values have explicit contrast. */
+    .team-builder .builder-only.summary-grid .summary-card {
+      background:#fff; border-color:#d9dee7; color:#111827; box-shadow:0 2px 8px rgba(0,0,0,.05);
+    }
+    .team-builder .builder-only.summary-grid .summary-card .label { color:#4b5563; }
+    .team-builder .builder-only.summary-grid .summary-card .value { color:#111827; }
+    .builder-panel { border:1px solid #d9dee7; border-radius:12px; background:#fff; color:#111827; padding:16px; margin-bottom:18px; }
+    .builder-panel h2 { margin:0 0 5px; font-size:1.2rem; color:#111827; }
+    .builder-panel p { color:#4b5563; font-size:.82rem; margin:0 0 12px; }
+    .builder-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:12px; align-items:start; }
+    .builder-division { min-width:0; background:#f8fafc; border:1px solid #d9dee7; border-radius:9px; overflow:hidden; }
+    .builder-division-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; background:#e9edf2; border-bottom:1px solid #d9dee7; color:#111827; }
+    .builder-division-head h3 { font-size:1rem; margin:0; color:#111827; }
+    .builder-division-head span { color:#4b5563; font-size:.75rem; font-weight:700; }
+    .builder-team { background:#fff; color:#111827; }
+    .builder-team + .builder-team { border-top:1px solid #e1e5ea; }
+    .builder-team summary { display:flex; align-items:center; gap:7px; min-height:40px; padding:9px 12px; cursor:pointer; list-style:none; font-size:.88rem; font-weight:700; color:#111827; }
+    .builder-team summary::-webkit-details-marker { display:none; }
+    .builder-team summary::before { content:'›'; display:inline-block; flex:none; color:#475569; font-size:1.15rem; transition:transform .15s ease; }
+    .builder-team[open] summary::before { transform:rotate(90deg); }
+    .builder-team summary:hover, .builder-team[open] summary { background:#f1f5f9; }
+    .builder-team summary:focus-visible { outline:2px solid #0b4f8a; outline-offset:-3px; }
+    .builder-team .builder-name { flex:1; min-width:0; overflow-wrap:anywhere; }
+    .builder-team .builder-count { flex:none; color:#111827; min-width:30px; text-align:right; font-size:1rem; font-weight:800; font-variant-numeric:tabular-nums; }
+    .builder-team dl { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:7px 8px; margin:0; padding:10px 12px 13px 25px; border-top:1px solid #e1e5ea; font-size:.79rem; }
+    .builder-team dt { color:#475569; }
+    .builder-team dd { margin:0; font-weight:700; text-align:right; color:#111827; }
+    .builder-team .coach-missing { color:#92400e; }
+    .builder-detail { display:block; font-size:.78rem; color:#4b5563; margin-top:4px; overflow-wrap:anywhere; }
     .builder-rating { width:85px; min-width:72px; background:#080808; color:#fff; border:1px solid #555; border-radius:8px; padding:9px; }
-    .interest-want { color:#82e1a3; font-weight:800; }
-    .interest-open { color:#f1c466; font-weight:800; }
+    .interest-want { color:#166534; font-weight:800; }
+    .interest-open { color:#92400e; font-weight:800; }
   </style>
   <link rel="stylesheet" href="site-theme.css?v=20260913">
   <script defer src="admin-nav.js?v=20261230"></script>
@@ -552,7 +569,7 @@
 
     <section class="builder-only builder-panel">
       <h2>Team balance</h2>
-      <p>Paid registrations in the selected season and division. Coaching interest is not a confirmed coach assignment; ratings use only evaluated players.</p>
+      <p>Select a team to see its experience, evaluations and coaching interest. Counts include paid, non-refunded registrations.</p>
       <div id="builderCards" class="builder-cards"></div>
     </section>
     <section class="table-wrap">
@@ -1153,6 +1170,8 @@
         .map(r=>normalizeName(r.guardianEmail) || r.registration_key)).size;
     }
 
+    const openBuilderTeams = new Set();
+
     function builderTeamCard(team,group) {
       // Count each linked player once, using the latest order if a duplicate registration exists.
       const unique = [...new Map([...group].reverse().map(r=>[r.playerId || r.order_id,r])).values()];
@@ -1160,8 +1179,7 @@
       const avg = rated.length ? (rated.reduce((total,r)=>total+r.rating,0)/rated.length).toFixed(1) + ' ('+rated.length+' rated)' : '—';
       const wants = coachCount(unique,'want');
       const open = coachCount(unique.filter(r=>!unique.some(x=>x.interest==='want' && normalizeName(x.guardianEmail) && normalizeName(x.guardianEmail)===normalizeName(r.guardianEmail))),'open');
-      return `<article class="builder-team"><h3>${escapeHtml(team.team_name)} · ${escapeHtml(team.division)}</h3><dl>
-        <dt>Registered players</dt><dd class="builder-count">${unique.length}</dd>
+      return `<details class="builder-team" data-team-id="${escapeHtml(team.id)}"${openBuilderTeams.has(team.id)?' open':''}><summary><span class="builder-name">${escapeHtml(team.team_name)}</span><span class="builder-count" aria-label="${unique.length} registered players">${unique.length}</span></summary><dl>
         <dt>First time</dt><dd>${unique.filter(r=>r.experience==='first-time').length}</dd>
         <dt>Some experience</dt><dd>${unique.filter(r=>r.experience==='some').length}</dd>
         <dt>Experienced</dt><dd>${unique.filter(r=>r.experience==='experienced').length}</dd>
@@ -1169,7 +1187,7 @@
         <dt>Average evaluation /10</dt><dd>${avg}</dd>
         <dt>Wants to coach</dt><dd class="${wants+open===0?'coach-missing':''}">${wants}</dd>
         <dt>Open to coaching</dt><dd>${open}</dd>
-        </dl></article>`;
+        </dl></details>`;
     }
 
     function builderViewRows() {
@@ -1187,8 +1205,20 @@
       document.getElementById('builderUnassigned').textContent = pool.length-assigned;
       document.getElementById('builderCoaches').textContent = coachCount(pool);
       const visibleTeams = isAuthenticated ? houseTeamsForSeason(seasonScope.value).filter(t=>!division || t.division===division) : [];
-      document.getElementById('builderCards').innerHTML = visibleTeams.length
-        ? visibleTeams.map(t=>builderTeamCard(t,pool.filter(r=>r.rosterTeamId===t.id))).join('')
+      // Retain expanded teams across filtering, evaluation saves and roster changes.
+      if(!isAuthenticated)openBuilderTeams.clear();
+      else document.querySelectorAll('#builderCards details[data-team-id]').forEach(detail=>{
+        if(detail.open)openBuilderTeams.add(detail.dataset.teamId);
+        else openBuilderTeams.delete(detail.dataset.teamId);
+      });
+      const teamGroups = new Map();
+      for(const team of visibleTeams){
+        if(!teamGroups.has(team.division))teamGroups.set(team.division,[]);
+        teamGroups.get(team.division).push(team);
+      }
+      document.getElementById('builderCards').innerHTML = teamGroups.size
+        ? [...teamGroups].map(([division,teams])=>`<section class="builder-division"><div class="builder-division-head"><h3>${escapeHtml(division)}</h3><span>Players</span></div>
+          ${teams.map(t=>builderTeamCard(t,pool.filter(r=>r.rosterTeamId===t.id))).join('')}</section>`).join('')
         : '<p>No active teams in this season/division.</p>';
       const search = normalizeName(searchInput.value);
       const shown = pool.filter(r => (!builderExperience.value || r.experience===builderExperience.value)
