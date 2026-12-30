@@ -9,6 +9,7 @@
     ['registrations_database.html','Registrations'],
     ['registrations_database.html?view=teams','Team Builder'],
     ['adminaccess.html','Orders'],
+    ['financials-admin.html','Financials'],
     ['inventory-admin.html','Inventory'],
     ['shop-products-admin.html','Shop Products'],
     ['teams-admin.html','Teams'],
