@@ -274,7 +274,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="seasonal-settings.js?v=23"></script>
-<script>let SHOP_OPEN=false;</script>
+<script>let SHOP_OPEN=false; let SHOP_OPTIONS_READY=false;</script>
 
   <!-- BANNER -->
   <div class="top-banner">
@@ -317,6 +317,7 @@
   </p>
 
 </div>
+    <p id="shopOptionsStatus" role="status" style="text-align:center" hidden>Loading product options…</p>
     <div class="products-grid">
 
 <!-- PRODUCT 0 (PICTURES) -->
@@ -660,7 +661,38 @@
           <div class="product-options">
             <select class="product-select option-team">
               <option value="" disabled selected>Team</option>
-              <option value="Not team specific">Not team specific</option>
+                            <option value="Arizona Cardinals">Arizona Cardinals</option>
+              <option value="Atlanta Falcons">Atlanta Falcons</option>
+              <option value="Baltimore Ravens">Baltimore Ravens</option>
+              <option value="Buffalo Bills">Buffalo Bills</option>
+              <option value="Carolina Panthers">Carolina Panthers</option>
+              <option value="Chicago Bears">Chicago Bears</option>
+              <option value="Cincinnati Bengals">Cincinnati Bengals</option>
+              <option value="Cleveland Browns">Cleveland Browns</option>
+              <option value="Dallas Cowboys">Dallas Cowboys</option>
+              <option value="Denver Broncos">Denver Broncos</option>
+              <option value="Detroit Lions">Detroit Lions</option>
+              <option value="Green Bay Packers">Green Bay Packers</option>
+              <option value="Houston Texans">Houston Texans</option>
+              <option value="Indianapolis Colts">Indianapolis Colts</option>
+              <option value="Jacksonville Jaguars">Jacksonville Jaguars</option>
+              <option value="Kansas City Chiefs">Kansas City Chiefs</option>
+              <option value="Las Vegas Raiders">Las Vegas Raiders</option>
+              <option value="Los Angeles Chargers">Los Angeles Chargers</option>
+              <option value="Los Angeles Rams">Los Angeles Rams</option>
+              <option value="Miami Dolphins">Miami Dolphins</option>
+              <option value="Minnesota Vikings">Minnesota Vikings</option>
+              <option value="New England Patriots">New England Patriots</option>
+              <option value="New Orleans Saints">New Orleans Saints</option>
+              <option value="New York Giants">New York Giants</option>
+              <option value="New York Jets">New York Jets</option>
+              <option value="Philadelphia Eagles">Philadelphia Eagles</option>
+              <option value="Pittsburgh Steelers">Pittsburgh Steelers</option>
+              <option value="San Francisco 49ers">San Francisco 49ers</option>
+              <option value="Seattle Seahawks">Seattle Seahawks</option>
+              <option value="Tampa Bay Buccaneers">Tampa Bay Buccaneers</option>
+              <option value="Tennessee Titans">Tennessee Titans</option>
+              <option value="Washington Commanders">Washington Commanders</option>
             </select>
 
             <select class="product-select option-size">
@@ -766,6 +798,7 @@
 
     function addToCart(btn) {
       if (!SHOP_OPEN) { alert('The League Shop is currently closed.'); return; }
+      if (!SHOP_OPTIONS_READY) { alert('Product options are not available yet. Please refresh the page.'); return; }
       const card = btn.closest('.product-card');
       if (!card) return;
 
@@ -786,23 +819,13 @@
       const fixedTeam = btn.getAttribute('data-fixed-team');
       const fixedSize = btn.getAttribute('data-fixed-size');
 
-      let team = '';
-      let size = '';
-
-      if (fixedTeam && fixedSize) {
-        team = fixedTeam;
-        size = fixedSize;
-      } else {
-        const teamSelect = card.querySelector('.option-team');
-        const sizeSelect = card.querySelector('.option-size');
-
-        team = teamSelect ? teamSelect.value : '';
-        size = sizeSelect ? sizeSelect.value : '';
-
-        if (!team || !size) {
-          alert('Please select a Team and Size before adding to cart.');
-          return;
-        }
+      const teamSelect = card.querySelector('.option-team');
+      const sizeSelect = card.querySelector('.option-size');
+      const team = teamSelect ? teamSelect.value : (fixedTeam || 'Not team specific');
+      const size = sizeSelect ? sizeSelect.value : (fixedSize || 'Not size specific');
+      if ((teamSelect && !team) || (sizeSelect && !size)) {
+        alert('Please select all available product options before adding to cart.');
+        return;
       }
 
       const cart = loadCart();
@@ -835,32 +858,93 @@
       showCartToast('Added to Cart');
     }
 
-    // IMAGE SWAP ON TEAM CHANGE (only affects products that HAVE team dropdowns)
     function setupProductImageSwap() {
-      const cards = document.querySelectorAll('.product-card');
-
-      cards.forEach(card => {
-        const titleEl = card.querySelector('.product-title');
+      document.querySelectorAll('.product-card').forEach(card => {
+        const button = card.querySelector('.product-button');
+        const productName = button?.dataset.product;
         const teamSelect = card.querySelector('.option-team');
-        const imgEl = card.querySelector('.product-image-wrap img');
-
-        if (!titleEl || !teamSelect || !imgEl) return;
-
-        const productName = titleEl.textContent.trim();
-
+        const img = card.querySelector('.product-image-wrap img');
+        if (!productName || !teamSelect || !img) return;
+        const originalSrc = img.getAttribute('src');
+        const originalAlt = img.alt;
+        let request = 0;
         teamSelect.addEventListener('change', () => {
           const team = teamSelect.value;
-          if (!team) return;
-
-          const filename = `${productName} - ${team}.png`;
-          imgEl.src = filename;
-          imgEl.alt = `${productName} - ${team}`;
+          const current = ++request;
+          // Existing belt artwork uses the prefix "Belt", not "Flag Belt".
+          const prefix = productName === 'Flag Belt' ? 'Belt' : productName;
+          const filename = prefix + ' - ' + team + '.png';
+          img.src = originalSrc;
+          img.alt = originalAlt;
+          if (!team || /[<>"/\\]/.test(team)) return;
+          const probe = new Image();
+          probe.onload = () => {
+            if (current !== request) return;
+            img.src = filename;
+            img.alt = productName + ' - ' + team;
+          };
+          probe.src = filename;
         });
       });
     }
 
+    function setLiveDropdown(card, type, values) {
+      const old = card.querySelector('.option-' + type);
+      const oldLabels = new Map(old ? Array.from(old.options).map(o => [o.value,o.textContent]) : []);
+      let wrap = card.querySelector('.product-options');
+      if (!values.length) {
+        old?.remove();
+        if (wrap && !wrap.querySelector('select')) wrap.remove();
+        return;
+      }
+      if (!wrap) {
+        wrap = document.createElement('div');
+        wrap.className = 'product-options';
+        card.querySelector('.product-button').before(wrap);
+      }
+      const select = old || document.createElement('select');
+      select.className = 'product-select option-' + type;
+      const label = type === 'team' ? 'Team' : 'Size';
+      select.setAttribute('aria-label',label);
+      const placeholder = new Option(label,'',true,true);
+      placeholder.disabled = true;
+      select.replaceChildren(placeholder,...values.map(v => new Option(oldLabels.get(v) || v,v)));
+      if (!old) wrap.append(select);
+    }
+
+    async function loadLiveShopOptions() {
+      const buttons = Array.from(document.querySelectorAll('.product-button[data-product]'));
+      const status = document.getElementById('shopOptionsStatus');
+      buttons.forEach(b => b.disabled = true);
+      status.hidden = false;
+      try {
+        const client = supabase.createClient('https://wnhzgxnwlmohfldnhhyt.supabase.co','sb_publishable_x5Xkl7tfpUwhz_ENftiaqQ_am915vqY',{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
+        const {data,error} = await client.from('hff_live_shop_options').select('product_name,team_options,size_options');
+        if (error) throw error;
+        const byName = new Map((data || []).map(row => [row.product_name,row]));
+        const valid = values => Array.isArray(values) && values.every(v => typeof v === 'string' && v.trim() && !/[<>"]/.test(v));
+        if (buttons.some(b => {
+          const r = byName.get(b.dataset.product);
+          return !r || !valid(r.team_options) || !valid(r.size_options);
+        })) throw new Error('Missing or invalid product options.');
+        for (const b of buttons) {
+          const r = byName.get(b.dataset.product);
+          const card = b.closest('.product-card');
+          setLiveDropdown(card,'team',r.team_options);
+          setLiveDropdown(card,'size',r.size_options);
+        }
+        setupProductImageSwap();
+        SHOP_OPTIONS_READY = true;
+        buttons.forEach(b => b.disabled = false);
+        status.hidden = true;
+      } catch (err) {
+        console.error('Product options could not load:',err);
+        status.textContent = 'Product options could not be loaded. Please refresh the page to try again.';
+      }
+    }
+
     loadCart();
-    setupProductImageSwap();
+    loadLiveShopOptions();
   </script>
 
   <script src="nav.js"></script>
