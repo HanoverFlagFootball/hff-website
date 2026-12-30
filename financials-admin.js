@@ -48,9 +48,11 @@ function resetPrivate(){
   ++loadEpoch;stripeSnapshot=null;stripeError="";stripeReport=null;stripeScope=false;loaded=false;orders=[];entries=[];details=[];repSessions=[];rows=[];chosen=[];entryId=null;entryOriginal=null;detailId=null;initializedFilters=false;
   $('app').classList.add('hidden');$('report').hidden=true;adminControls(false);
   for(const id of ['entryDialog','detailDialog'])if($(id).open)$(id).close();
-  for(const id of ['stats','revenueBars','cashSummary','programTable','divisionTable','expenseTable','productTable','seasonTable','transactionTable','ledgerTable','thresholdCards','quarterTable','taxSummary','reconcileSummary','refundTable','repTable','excludedTable','existingReceipt','stripeIssueTable','stripeStatus'])$(id).replaceChildren();
+  for(const id of ['stats','revenueBars','cashSummary','programTable','divisionTable','expenseTable','productTable','seasonTable','transactionTable','ledgerTable','thresholdCards','quarterTable','taxSummary','reconcileSummary','refundTable','repTable','excludedTable','existingReceipt','stripeIssueTable','stripeStatus','costBreakdownTotals','costBreakdownTable','ledgerScopeNote','ledgerPager'])$(id).replaceChildren();
   for(const id of ['entryForm','detailForm'])$(id).reset();
   $('entryOrder').replaceChildren();
+  $('ledgerSearch').value='';$('ledgerKind').value='all';$('ledgerSource').value='all';$('includeVoids').checked=false;$('includeVoids').disabled=false;
+  selectedTab='overview';ledgerPage=txPage=1;
 }
 async function authenticate(){
   const epoch=++authEpoch;
@@ -170,7 +172,11 @@ function render(){
     ['Recorded operating result',s.result,'Not final accounting profit',s.result>=0?'pos':'neg'],
     ['Operating margin',pct(s.margin),'Result ÷ net revenue']
   ];
-  $('stats').innerHTML=items.map(([l,v,h,c])=>'<article class="tile"><div class="eyebrow">'+esc(l)+'</div><div class="value '+(c||'')+'">'+esc(typeof v==='number'?money(v):v)+'</div><div class="caption">'+esc(h)+'</div></article>').join('');
+  $('stats').innerHTML=items.map(([l,v,h,c])=>{
+    const value=esc(typeof v==='number'?money(v):v);
+    if(l==='Operating costs')return '<button type="button" class="tile cost-link" data-cost-drilldown="true" aria-label="Operating costs '+value+'; view breakdown"><span class="eyebrow">'+esc(l)+'</span><span class="value">'+value+'</span><span class="caption">'+esc(h)+'</span><span class="cost-cta">View breakdown →</span></button>';
+    return '<article class="tile"><div class="eyebrow">'+esc(l)+'</div><div class="value '+(c||'')+'">'+value+'</div><div class="caption">'+esc(h)+'</div></article>';
+  }).join('');
   const warnings=M.refundWarnings(rows).length;
   const duplicateCount=stripeReport.excluded.size;
   const repMissing=missingRep().length;
@@ -214,22 +220,64 @@ function renderTransactions(){
       cell(r.program+(r.division?' · '+r.division:'')),cell(r.season??'—'),num(r.amount),cell(!r.taxKnown?'Unknown':money(r.tax),'num'),
       td(r.source==='Stripe sync'?tag('Automatic','ok'):r.kind==='sale'?action('Details','details',r.id)+(r.stripeVerified?'':' '+action('Refund','refund',r.id)+' '+action('Fee','fee',r.id)):action('Edit','edit',r.id)+(r.receiptPath?' '+action('Receipt','receipt',r.id):'')))));
 }
+const isOperating=r=>r.kind==='expense'||r.kind==='fee';
+function renderCostBreakdown(){
+  const costRows=chosen.filter(isOperating);
+  const total=M.summarize(costRows);
+  const automatic=M.summarize(costRows.filter(r=>r.source==='Stripe sync'));
+  const manual=M.summarize(costRows.filter(r=>r.source==='Manual ledger'));
+  $('costBreakdownTotals').innerHTML=[
+    ['Automatic Stripe costs (gross)',automatic.expenseGross],
+    ['Manual expenses (gross)',manual.expenseGross],
+    ['Total operating costs (net)',total.operatingCosts]
+  ].map(([l,v])=>'<div class="tile"><div class="eyebrow">'+esc(l)+'</div><div class="value">'+esc(money(v))+'</div></div>').join('');
+  const groups=new Map();
+  for(const r of costRows){const key=r.category||'Other';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r);}
+  const items=[...groups].map(([category,rs])=>({category,rs,...M.summarize(rs)})).sort((a,b)=>b.operatingCosts-a.operatingCosts||a.category.localeCompare(b.category));
+  const cells=items.map(g=>row(cell(g.category),num(M.summarize(g.rs.filter(r=>r.source==='Stripe sync')).expenseGross),num(M.summarize(g.rs.filter(r=>r.source==='Manual ledger')).expenseGross),num(g.expenseGross),num(g.recoverable),num(g.operatingCosts)));
+  cells.push('<tr class="cost-total">'+cell('Total')+num(automatic.expenseGross)+num(manual.expenseGross)+num(total.expenseGross)+num(total.recoverable)+num(total.operatingCosts)+'</tr>');
+  table('costBreakdownTable',['Expense category',nh('Automatic · Stripe'),nh('Manual'),nh('Gross cost'),nh('Recoverable tax'),nh('Net cost')],cells);
+}
 function ledgerRows(){
-  const f=filters(),entryRows=rows.filter(r=>r.source==='Manual ledger');const byId=new Map(entryRows.map(r=>[r.id,r]));const duplicateIds=stripeReport.excluded;
+  const f=filters(),entryRows=rows.filter(r=>r.source==='Manual ledger'),byId=new Map(entryRows.map(r=>[r.id,r])),duplicateIds=stripeReport.excluded;
   const orderMap=new Map(orders.map(o=>[o.order_id,o]));
-  return entries.map(e=>{
+  const manual=entries.map(e=>{
     const active=byId.get(e.id),o=orderMap.get(e.order_id);
     const r=active||{id:e.id,date:e.entry_date,kind:e.entry_type,program:o?.program||e.program,season:o?(o.season??e.season):e.season,
-      category:e.category,description:e.description,counterparty:e.counterparty,reference:e.reference,amount:e.amount_cents,tax:e.tax_cents,division:e.division,receiptPath:e.receipt_path};
-    return {...r,voidedAt:e.voided_at,voidReason:e.void_reason,duplicate:duplicateIds.get(e.id)||''};
-  }).filter(r=>matches(r,f)&&(!r.voidedAt||$('includeVoids').checked)&&($('ledgerKind').value==='all'||$('ledgerKind').value===r.kind)&&searchMatch(r,$('ledgerSearch').value)).sort((a,b)=>b.date.localeCompare(a.date)||String(a.id).localeCompare(String(b.id)));
+      category:e.category,description:e.description,counterparty:e.counterparty,reference:e.reference,orderId:e.order_id||'',amount:e.amount_cents,tax:e.tax_cents,taxKnown:true,recoverable:e.recoverable_tax_cents||0,division:e.division,receiptPath:e.receipt_path};
+    return {...r,source:'Manual ledger',orderNumber:o?.order_no||'',voidedAt:e.voided_at,voidReason:e.void_reason,duplicate:duplicateIds.get(e.id)||'',included:!!active&&!e.voided_at&&!duplicateIds.has(e.id)};
+  });
+  // Only non-sale automatic activity belongs in the expense and adjustment ledger.
+  // Use reconciled report rows (never the raw Stripe feed) to avoid duplicate or excluded amounts.
+  const automatic=rows.filter(r=>r.source==='Stripe sync'&&r.kind!=='sale').map(r=>({...r,orderNumber:orderMap.get(r.orderId)?.order_no||'',included:true}));
+  const kind=$('ledgerKind').value,source=$('ledgerSource').value;
+  return [...manual,...automatic].filter(r=>matches(r,f)
+    &&(!r.voidedAt||$('includeVoids').checked)
+    &&(kind==='all'||(kind==='operating'?isOperating(r)&&r.included:kind===r.kind))
+    &&(source==='all'||(source==='stripe'?r.source==='Stripe sync':r.source==='Manual ledger'))
+    &&(searchMatch(r,$('ledgerSearch').value)||String(r.orderNumber||'').toLowerCase().includes($('ledgerSearch').value.trim().toLowerCase())))
+    .sort((a,b)=>b.date.localeCompare(a.date)||String(a.id).localeCompare(String(b.id)));
 }
 function renderLedger(){
+  renderCostBreakdown();
+  const operating=$('ledgerKind').value==='operating';
+  $('includeVoids').disabled=operating;
+  if(operating)$('includeVoids').checked=false;
   const list=ledgerRows(),page=paginate(list,ledgerPage,50,'ledgerPager','ledger');
-  table('ledgerTable',['Date','Type / status','Category','Supplier / description','Program','Season',nh('Amount'),nh('Tax'),'Actions'],
+  const includedCosts=list.filter(r=>r.included&&isOperating(r));
+  $('ledgerScopeNote').textContent=(operating?'Included operating costs only. ':'')+'Net operating costs in these filtered entries: '+money(M.summarize(includedCosts).operatingCosts)+'.'+(operating?' Excluded/voided entries are available under All entries.':'');
+  table('ledgerTable',['Date','Type / status','Category','Source','Supplier / description','Program','Season',nh('Gross amount'),nh('GST/HST'),nh('Net cost'),'Actions'],
     page.map(r=>row(cell(r.date),td(tag(labels[r.kind]||r.kind)+(r.voidedAt?' '+tag('Voided','bad'):r.duplicate?' '+tag('Excluded: '+r.duplicate,'warn'):'')),
-      cell(r.category),cell([r.counterparty,r.description,r.reference,r.voidReason].filter(Boolean).join(' · '),'wrap-text'),cell(r.program),cell(r.season??'—'),num(r.amount),num(r.tax),
-      td((r.receiptPath?action('Receipt','receipt',r.id)+' ':'')+(r.voidedAt?'':action('Edit','edit',r.id)+' '+action('Void','void',r.id,'danger'))))));
+      cell(r.category),td(r.source==='Stripe sync'?tag('Automatic · Stripe','ok'):tag('Manual')),
+      cell([r.counterparty,r.description,r.orderNumber?'Order '+r.orderNumber:'',r.reference,r.voidReason].filter(Boolean).join(' · '),'wrap-text'),cell(r.program),cell(r.season??'—'),num(r.amount),cell(r.taxKnown===false?'Unknown':money(r.tax),'num'),cell(r.included&&isOperating(r)?money(r.amount-(r.recoverable||0)):'—','num'),
+      td(r.source==='Stripe sync'?tag('Read-only','ok'):(r.receiptPath?action('Receipt','receipt',r.id)+' ':'')+(r.voidedAt?'':action('Edit','edit',r.id)+' '+action('Void','void',r.id,'danger'))))),
+    'No entries match the selected period and filters.');
+}
+function openOperatingCosts(){
+  if(!loaded)return;
+  $('ledgerKind').value='operating';$('ledgerSearch').value='';$('ledgerSource').value='all';$('includeVoids').checked=false;ledgerPage=1;
+  renderLedger();showTab('ledger');
+  $('costBreakdownHeading').scrollIntoView?.({block:'start',behavior:'smooth'});
 }
 function renderTax(s){
   const f=filters(),year=f.mode==='calendar'?Number(f.year):Number(M.today().slice(0,4)),m=M.monitor(rows,year);
@@ -392,6 +440,7 @@ function exportCSV(){
 document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
   if(b.dataset.close){if(!busy)$(b.dataset.close).close();return;}
+  if(b.dataset.costDrilldown){openOperatingCosts();return;}
   if(b.dataset.tabJump){showTab(b.dataset.tabJump);return;}
   if(b.dataset.add){openEntry(b.dataset.add);return;}
   if(b.dataset.page){const step=Number(b.dataset.step);if(b.dataset.page==='tx'){txPage+=step;renderTransactions();}else{ledgerPage+=step;renderLedger();}return;}
@@ -411,7 +460,7 @@ for(const id of ['entryDialog','detailDialog'])$(id).addEventListener('cancel',e
 $('mode').onchange=()=>{populateYears($('mode').value==='season'?null:String(M.today().slice(0,4)));txPage=ledgerPage=1;render();};
 for(const id of ['year','quarter','program'])$(id).onchange=()=>{txPage=ledgerPage=1;render();};
 for(const id of ['search','kindFilter','txPageSize'])$(id).addEventListener(id==='search'?'input':'change',()=>{txPage=1;renderTransactions();});
-for(const id of ['ledgerSearch','ledgerKind','includeVoids'])$(id).addEventListener(id==='ledgerSearch'?'input':'change',()=>{ledgerPage=1;renderLedger();});
+for(const id of ['ledgerSearch','ledgerKind','ledgerSource','includeVoids'])$(id).addEventListener(id==='ledgerSearch'?'input':'change',()=>{ledgerPage=1;renderLedger();});
 $('refresh').onclick=()=>load('',true);
 $('stripeScope').onchange=()=>{
   if(!loaded)return;
@@ -422,6 +471,6 @@ $('stripeScope').onchange=()=>{
 $('addExpense').onclick=()=>openEntry('expense');$('addEntry').onclick=()=>openEntry('income');
 fill($('entryType'),Object.entries(labels).filter(([k])=>k!=='sale'));
 fill($('kindFilter'),Object.entries(labels),['all','All types']);
-fill($('ledgerKind'),Object.entries(labels).filter(([k])=>k!=='sale'),['all','All entries']);
+fill($('ledgerKind'),[['operating','Operating costs (included)'],...Object.entries(labels).filter(([k])=>k!=='sale')],['all','All entries']);
 fill($('entryProgram'),M.PROGRAMS);fill($('detailProgram'),M.PROGRAMS.filter(p=>p!=='General overhead'),['','Use detected program']);
 adminControls(false);authenticate();
