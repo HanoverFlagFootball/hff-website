@@ -237,8 +237,7 @@
         body = {
           cart: parsed.cart,
           athleteName: parsed.athleteName || '',
-          fulfillmentMethod: parsed.fulfillmentMethod || 'shipping',
-          shippingPolicyAccepted: parsed.shippingPolicyAccepted === true,
+          fulfillmentMethod: 'pickup',
           successUrl,
           cancelUrl
         };
@@ -254,7 +253,10 @@
           }
         }
 
-        if (parsed && parsed.cart) {
+        if (parsed && parsed.cart && !isRegistration) {
+          if (parsed.fulfillmentMethod && parsed.fulfillmentMethod !== 'pickup') {
+            throw new Error('Shipping is no longer available. Please return to the cart and confirm field pickup.');
+          }
           const shopOpen = await HFFSeasonal.get('shop_open');
           if (!shopOpen) throw new Error('The League Shop is currently closed.');
         }
