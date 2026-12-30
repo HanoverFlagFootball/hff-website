@@ -4,6 +4,7 @@
   <link rel="icon" type="image/jpeg" href="favicon.png">
   <meta charset="UTF-8" />
   <title>Registrations Database</title>
+  <script>if(new URLSearchParams(location.search).get('view')==='teams'){document.documentElement.classList.add('team-builder');document.title='Team Builder | HFF';}</script>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <style>
     :root {
@@ -409,9 +410,35 @@
         width: 100%;
       }
     }
+    .builder-only { display:none !important; }
+    .team-builder .registration-only { display:none !important; }
+    .team-builder .builder-only { display:revert !important; }
+    .team-builder .builder-only.summary-grid { display:grid !important; }
+    .team-builder .builder-only.builder-filters { display:flex !important; }
+    .team-builder .builder-only.header-link { display:inline-flex !important; }
+    .team-builder .table-wrap table { min-width:1050px; }
+    .header-actions { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+    .header-link { text-decoration:none; display:inline-flex; align-items:center; }
+    .builder-filters { gap:8px; flex-wrap:wrap; align-items:center; }
+    .builder-filters label { display:flex; flex-direction:column; gap:4px; color:var(--muted); font-size:.77rem; font-weight:700; }
+    .builder-panel { border:1px solid var(--line); border-radius:16px; background:var(--panel); padding:16px; margin-bottom:18px; }
+    .builder-panel h2 { margin:0 0 5px; font-size:1.2rem; }
+    .builder-panel p { color:var(--muted); font-size:.82rem; margin:0 0 12px; }
+    .builder-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; }
+    .builder-team { background:#181818; border:1px solid #393939; border-radius:10px; padding:13px; }
+    .builder-team h3 { font-size:1rem; margin:0 0 10px; }
+    .builder-team dl { display:grid; grid-template-columns:1fr auto; gap:6px 9px; margin:0; font-size:.83rem; }
+    .builder-team dt { color:#c8c8c8; }
+    .builder-team dd { margin:0; font-weight:700; text-align:right; }
+    .builder-team .builder-count { font-size:1.3rem; }
+    .builder-team .coach-missing { color:#f1c466; }
+    .builder-detail { display:block; font-size:.78rem; color:var(--muted); margin-top:4px; overflow-wrap:anywhere; }
+    .builder-rating { width:85px; min-width:72px; background:#080808; color:#fff; border:1px solid #555; border-radius:8px; padding:9px; }
+    .interest-want { color:#82e1a3; font-weight:800; }
+    .interest-open { color:#f1c466; font-weight:800; }
   </style>
   <link rel="stylesheet" href="site-theme.css?v=20260913">
-  <script defer src="admin-nav.js"></script>
+  <script defer src="admin-nav.js?v=20261230"></script>
 </head>
 
 <body>
@@ -440,13 +467,20 @@
 
     <div class="header-row">
       <div class="title-wrap">
-        <h1>Registrations Database</h1>
-        <p>Track player registrations, team names, divisions, jersey sizes, and fulfillment status.</p>
+        <div class="registration-only"><h1>Registrations Database</h1>
+        <p>Track player registrations, team names, divisions, jersey sizes, and fulfillment status.</p></div>
+        <div class="builder-only"><h1>Team Builder</h1>
+        <p>Compare paid House League registrations and assign balanced teams.</p></div>
       </div>
-      <button class="logout-btn" id="logoutBtn">Log Out</button>
+      <div class="header-actions">
+        <a class="btn btn-dark header-link registration-only" href="registrations_database.html?view=teams">Team Builder</a>
+        <a class="btn btn-dark header-link builder-only" href="registrations_database.html">Registration Tracking</a>
+        <a class="btn btn-dark header-link builder-only" href="teams-admin.html">Create / Manage Teams</a>
+        <button class="logout-btn" id="logoutBtn">Log Out</button>
+      </div>
     </div>
 
-    <section class="summary-grid">
+    <section class="summary-grid registration-only">
       <div class="summary-card">
         <div class="label">Still to Process</div>
         <div class="value" id="processCount">0</div>
@@ -465,13 +499,19 @@
       </div>
     </section>
 
+    <section class="summary-grid builder-only" aria-label="Team building totals">
+      <div class="summary-card"><div class="label">Eligible Registrations</div><div class="value" id="builderTotal">0</div></div>
+      <div class="summary-card"><div class="label">Assigned</div><div class="value" id="builderAssigned">0</div></div>
+      <div class="summary-card"><div class="label">Unassigned / Needs Review</div><div class="value" id="builderUnassigned">0</div></div>
+      <div class="summary-card"><div class="label">Guardians Interested in Coaching</div><div class="value" id="builderCoaches">0</div></div>
+    </section>
     <section class="toolbar">
       <div class="toolbar-left">
         <input class="search" id="searchInput" type="text" placeholder="Search player, team, division, jersey size..." />
         <select id="seasonScope" aria-label="Registration season">
           <option value="all">All registrations</option>
         </select>
-        <select id="statusFilter">
+        <select class="registration-only" id="statusFilter">
           <option value="all">All Rows</option>
           <option value="needs-processing">Needs Processing</option>
           <option value="needs-stocking">Needs Stocking</option>
@@ -479,10 +519,18 @@
           <option value="refunded">Refunded</option>
           <option value="complete">Complete</option>
         </select>
+        <div class="builder-only builder-filters">
+          <label>Division <select id="builderDivision"><option value="">All divisions</option></select></label>
+          <label>Experience <select id="builderExperience">
+            <option value="">All experience levels</option><option value="first-time">First time</option><option value="some">Some experience</option><option value="experienced">Experienced</option><option value="unknown">Not provided / Other</option>
+          </select></label>
+          <label>Coaching interest <select id="builderInterest"><option value="">All</option><option value="want">Wants to coach</option><option value="open">Open to coaching</option><option value="none">No response</option></select></label>
+          <label>Assignment <select id="builderAssignment"><option value="">All players</option><option value="unassigned">Unassigned / Review</option><option value="assigned">Assigned</option></select></label>
+        </div>
       </div>
 
       <div class="toolbar-right">
-        <select id="bulkAction">
+        <select class="registration-only" id="bulkAction">
           <option value="">Bulk Action</option>
           <option value="processed-yes">Mark Processed</option>
           <option value="processed-no">Clear Processed</option>
@@ -494,18 +542,23 @@
           <option value="refunded-no">Clear Refunded</option>
         </select>
 
-        <button class="btn btn-dark" id="applyBulkBtn">Apply</button>
-        <button class="btn btn-dark" id="uploadCsvBtn">Upload CSV</button>
+        <button class="btn btn-dark registration-only" id="applyBulkBtn">Apply</button>
+        <button class="btn btn-dark registration-only" id="uploadCsvBtn">Upload CSV</button>
         <button class="btn btn-dark" id="exportCsvBtn">Export CSV</button>
         <button class="btn btn-red" id="refreshBtn">Refresh</button>
         <input type="file" id="csvUploadInput" accept=".csv" style="display:none;" />
       </div>
     </section>
 
+    <section class="builder-only builder-panel">
+      <h2>Team balance</h2>
+      <p>Paid registrations in the selected season and division. Coaching interest is not a confirmed coach assignment; ratings use only evaluated players.</p>
+      <div id="builderCards" class="builder-cards"></div>
+    </section>
     <section class="table-wrap">
       <div class="table-scroll">
         <table>
-          <thead>
+          <thead class="registration-only">
             <tr>
               <th>Select</th>
               <th><button class="sort-btn" onclick="setSort('created_at')">Date</button></th>
@@ -517,6 +570,18 @@
               <th class="status-cell"><button class="sort-btn" onclick="setSort('stocked')">Stocked</button></th>
               <th class="status-cell"><button class="sort-btn" onclick="setSort('fulfilled')">Fulfilled</button></th>
               <th class="status-cell refunded-col"><button class="sort-btn" onclick="setSort('refunded')">Refunded</button></th>
+            </tr>
+          </thead>
+          <thead class="builder-only">
+            <tr>
+              <th><button class="sort-btn" onclick="setSort('player_name')">Player</button></th>
+              <th><button class="sort-btn" onclick="setSort('division')">Division</button></th>
+              <th><button class="sort-btn" onclick="setSort('experienceRank')">Experience</button></th>
+              <th><button class="sort-btn" onclick="setSort('rating')">Evaluation /10</button></th>
+              <th><button class="sort-btn" onclick="setSort('interestRank')">Coaching Interest</button></th>
+              <th>Guardian / Contact</th>
+              <th>Buddy Request</th>
+              <th><button class="sort-btn" onclick="setSort('team_name')">Assigned Team</button></th>
             </tr>
           </thead>
           <tbody id="tableBody"></tbody>
@@ -557,8 +622,14 @@
     const tableBody = document.getElementById("tableBody");
     const statusBanner = document.getElementById("statusBanner");
 
-    let sortKey = "created_at";
-    let sortAsc = false;
+    const builderMode = document.documentElement.classList.contains('team-builder');
+    const builderDivision = document.getElementById('builderDivision');
+    const builderExperience = document.getElementById('builderExperience');
+    const builderInterest = document.getElementById('builderInterest');
+    const builderAssignment = document.getElementById('builderAssignment');
+    if(builderMode) searchInput.placeholder = 'Search player, guardian, team, buddy...';
+    let sortKey = builderMode ? "division" : "created_at";
+    let sortAsc = builderMode;
     let rows = [];
     let isAuthenticated = false;
     let rosterTeams = [];
@@ -588,6 +659,7 @@
       exportCsvBtn.disabled = !enabled;
       refreshBtn.disabled = !enabled;
       logoutBtn.disabled = !enabled;
+      [builderDivision,builderExperience,builderInterest,builderAssignment].forEach(el => el.disabled = !enabled);
     }
 
     function formatDate(dateStr) {
@@ -668,7 +740,7 @@
 
     async function readAll(table, columns, filters = q => q) {
       const out = [];
-      const key = table === 'hff_house_league_registrations' ? 'order_id' : 'id';
+      const key = ['hff_house_league_registrations','hff_team_builder_evaluations'].includes(table) ? 'order_id' : 'id';
       for (let start = 0; ; start += 1000) {
         const { data, error } = await filters(supabase.from(table).select(columns))
           .order(key).range(start, start + 999);
@@ -861,13 +933,15 @@
         if (updated) tracking.division = updated.division;
       }
 
-      let linkedByOrder, teamsById, membershipsByPlayer;
+      let linkedByOrder, teamsById, membershipsByPlayer, ratingByOrder = new Map();
       try {
-        const [links, teams] = await Promise.all([
+        const [links, teams, evaluations] = await Promise.all([
           readAll('hff_house_league_registrations', 'order_id,player_id,season'),
-          readAll('hff_teams', 'id,season,program,team_name,division,active')
+          readAll('hff_teams', 'id,season,program,team_name,division,active'),
+          builderMode ? readAll('hff_team_builder_evaluations','order_id,rating') : Promise.resolve([])
         ]);
         rosterTeams = teams;
+        ratingByOrder = new Map(evaluations.map(e=>[e.order_id,e.rating]));
         linkedByOrder = new Map(links.map(l => [l.order_id, l]));
         teamsById = new Map(teams.map(t => [t.id, t]));
         const ids = [...new Set(links.map(l => l.player_id))];
@@ -891,7 +965,13 @@
       rows = filteredRegistrations.map(item => {
         const registration_key = buildRegistrationKey(item);
         const tracking = trackingMap.get(registration_key) || {};
-        const player = item.payload?.registration?.player || {};
+        const registration = item.payload?.registration || {};
+        const player = registration.player || {};
+        const parent = registration.parent || {};
+        const rawExperience = normalizeName(player.experience);
+        const experience = ['first-time','some','experienced'].includes(rawExperience) ? rawExperience : 'unknown';
+        const rawInterest = normalizeName(registration.coachInterest);
+        const interest = ['want','open'].includes(rawInterest) ? rawInterest : 'none';
 
         const firstName = player.firstName || "";
         const lastName = player.lastName || "";
@@ -916,6 +996,17 @@
           order_id: item.id,
           created_at: item.created_at || "",
           player_name: fullName,
+          paid: item.status === 'paid' && item.order_type === 'registration',
+          experience,
+          experienceText: ({'first-time':'First time','some':'Some experience','experienced':'Experienced'})[experience] || (rawExperience || 'Not provided'),
+          experienceRank: ({'first-time':1,'some':2,'experienced':3})[experience] || 0,
+          interest,
+          interestRank: interest === 'want' ? 2 : interest === 'open' ? 1 : 0,
+          guardianName: String(parent.name || '').trim(),
+          guardianEmail: String(parent.email || item.stripe_customer_email || '').trim(),
+          guardianPhone: String(parent.phone || '').trim(),
+          buddy: String(registration.buddyRequest || '').trim(),
+          rating: ratingByOrder.get(item.id) == null ? null : Number(ratingByOrder.get(item.id)),
           team_name: actualTeam?.team_name ?? tracking.team_name ?? "",
           division: actualTeam?.division ?? tracking.division ?? "",
           playerId: link?.player_id || null,
@@ -933,10 +1024,13 @@
       });
 
       const previousScope = seasonScope.value || 'all';
-      const availableSeasons = [...new Set(rows.map(r => r.season).filter(Boolean))].sort((a,b) => b-a);
-      seasonScope.innerHTML = '<option value="all">All registrations</option>' +
+      const availableSeasons = [...new Set(rows.map(r => r.season).filter(Boolean)
+        .concat(builderMode ? rosterTeams.filter(t=>normalizeName(t.program)==='house' && t.active).map(t=>Number(t.season)) : []))].sort((a,b) => b-a);
+      if(builderMode && !availableSeasons.length) availableSeasons.push(Math.max(2027,new Date().getFullYear()));
+      seasonScope.innerHTML = (builderMode ? '' : '<option value="all">All registrations</option>') +
         availableSeasons.map(y => '<option value="' + y + '">' + y + ' House League</option>').join('');
-      seasonScope.value = availableSeasons.includes(Number(previousScope)) ? previousScope : 'all';
+      seasonScope.value = availableSeasons.includes(Number(previousScope)) ? previousScope :
+        builderMode ? String(availableSeasons.find(y=>rows.some(r=>r.season===y && r.paid && !r.refunded)) || availableSeasons[0]) : 'all';
       renderTable();
       showStatus("Registrations loaded.", "success");
       return true;
@@ -1050,7 +1144,109 @@
       refundedCount.textContent = filteredRows.filter(r => r.refunded).length;
     }
 
+    function builderEligible() {
+      return isAuthenticated ? rows.filter(r => r.paid && !r.refunded && r.season && Number(r.season)===Number(seasonScope.value)) : [];
+    }
+
+    function coachCount(group, interest) {
+      return new Set(group.filter(r=>interest ? r.interest===interest : r.interest==='want'||r.interest==='open')
+        .map(r=>normalizeName(r.guardianEmail) || r.registration_key)).size;
+    }
+
+    function builderTeamCard(team,group) {
+      // Count each linked player once, using the latest order if a duplicate registration exists.
+      const unique = [...new Map([...group].reverse().map(r=>[r.playerId || r.order_id,r])).values()];
+      const rated = unique.filter(r=>Number.isInteger(r.rating) && r.rating>=1 && r.rating<=10);
+      const avg = rated.length ? (rated.reduce((total,r)=>total+r.rating,0)/rated.length).toFixed(1) + ' ('+rated.length+' rated)' : '—';
+      const wants = coachCount(unique,'want');
+      const open = coachCount(unique.filter(r=>!unique.some(x=>x.interest==='want' && normalizeName(x.guardianEmail) && normalizeName(x.guardianEmail)===normalizeName(r.guardianEmail))),'open');
+      return `<article class="builder-team"><h3>${escapeHtml(team.team_name)} · ${escapeHtml(team.division)}</h3><dl>
+        <dt>Registered players</dt><dd class="builder-count">${unique.length}</dd>
+        <dt>First time</dt><dd>${unique.filter(r=>r.experience==='first-time').length}</dd>
+        <dt>Some experience</dt><dd>${unique.filter(r=>r.experience==='some').length}</dd>
+        <dt>Experienced</dt><dd>${unique.filter(r=>r.experience==='experienced').length}</dd>
+        <dt>Not provided / Other</dt><dd>${unique.filter(r=>r.experience==='unknown').length}</dd>
+        <dt>Average evaluation /10</dt><dd>${avg}</dd>
+        <dt>Wants to coach</dt><dd class="${wants+open===0?'coach-missing':''}">${wants}</dd>
+        <dt>Open to coaching</dt><dd>${open}</dd>
+        </dl></article>`;
+    }
+
+    function builderViewRows() {
+      const eligible = builderEligible();
+      const divisionOptions = [...new Set(eligible.map(r=>r.division).concat(houseTeamsForSeason(seasonScope.value).map(t=>t.division)).filter(Boolean))]
+        .sort((a,b)=>String(a).localeCompare(String(b),undefined,{numeric:true}));
+      const previous = builderDivision.value;
+      builderDivision.innerHTML = '<option value="">All divisions</option>' + divisionOptions.map(d=>`<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join('');
+      builderDivision.value = divisionOptions.includes(previous) ? previous : '';
+      const division = builderDivision.value;
+      const pool = eligible.filter(r=>!division || r.division===division);
+      const assigned = pool.filter(r=>r.rosterTeamId).length;
+      document.getElementById('builderTotal').textContent = pool.length;
+      document.getElementById('builderAssigned').textContent = assigned;
+      document.getElementById('builderUnassigned').textContent = pool.length-assigned;
+      document.getElementById('builderCoaches').textContent = coachCount(pool);
+      const visibleTeams = isAuthenticated ? houseTeamsForSeason(seasonScope.value).filter(t=>!division || t.division===division) : [];
+      document.getElementById('builderCards').innerHTML = visibleTeams.length
+        ? visibleTeams.map(t=>builderTeamCard(t,pool.filter(r=>r.rosterTeamId===t.id))).join('')
+        : '<p>No active teams in this season/division.</p>';
+      const search = normalizeName(searchInput.value);
+      const shown = pool.filter(r => (!builderExperience.value || r.experience===builderExperience.value)
+        && (!builderInterest.value || r.interest===builderInterest.value)
+        && (!builderAssignment.value || (builderAssignment.value==='assigned' ? !!r.rosterTeamId : !r.rosterTeamId))
+        && (!search || [r.player_name,r.guardianName,r.guardianEmail,r.guardianPhone,r.team_name,r.division,r.buddy].some(v=>normalizeName(v).includes(search))));
+      shown.sort((a,b)=>{
+        const av=a[sortKey],bv=b[sortKey];
+        if(av==null&&bv!=null)return 1;if(bv==null&&av!=null)return -1;
+        const primary=typeof av==='number' && typeof bv==='number'?av-bv:String(av??'').localeCompare(String(bv??''),undefined,{numeric:true,sensitivity:'base'});
+        return (sortAsc?primary:-primary)||a.player_name.localeCompare(b.player_name);
+      });
+      return shown;
+    }
+
+    function renderBuilder() {
+      const shown=builderViewRows();
+      if(!shown.length){tableBody.innerHTML='<tr><td colspan="8" class="muted">No eligible registrations match these filters.</td></tr>';return;}
+      tableBody.innerHTML=shown.map(row=>{
+        const key=encodeURIComponent(row.registration_key);
+        const disabled=!isAuthenticated||rosterSaving;
+        return `<tr><td>${escapeHtml(row.player_name)}</td>
+          <td><input class="editable-input" aria-label="Division for ${escapeHtml(row.player_name)}" type="text" value="${escapeHtml(row.division)}"
+            ${disabled||row.hasRosterMembership?'disabled':''} onblur="window.saveTextField('${key}', 'division', this)" onkeydown="window.handleTextInputKey(event, '${key}', 'division', this)"></td>
+          <td>${escapeHtml(row.experienceText)}</td>
+          <td><input class="builder-rating" type="number" min="1" max="10" step="1" placeholder="—" aria-label="Evaluation out of 10 for ${escapeHtml(row.player_name)}"
+            value="${row.rating??''}" ${disabled?'disabled':''} onchange="window.saveBuilderRating('${key}',this)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}"></td>
+          <td class="interest-${row.interest}">${({want:'Wants to coach',open:'Open to coaching',none:'No response'})[row.interest]}</td>
+          <td>${escapeHtml(row.guardianName)}<span class="builder-detail">${escapeHtml(row.guardianEmail)}</span><span class="builder-detail">${escapeHtml(row.guardianPhone)}</span></td>
+          <td>${escapeHtml(row.buddy)||'—'}</td><td>${teamCell(row)}</td></tr>`;
+      }).join('');
+    }
+
+    window.saveBuilderRating = async (encodedKey,input) => {
+      if(!builderMode || !isAuthenticated || rosterSaving)return;
+      const row=builderEligible().find(r=>r.registration_key===decodeURIComponent(encodedKey));
+      if(!row)return;
+      const raw=input.value.trim();
+      const rating=raw===''?null:Number(raw);
+      if(input.validity.badInput || (rating!==null && (!Number.isInteger(rating)||rating<1||rating>10))){
+        input.value=row.rating??'';
+        showStatus('Enter a whole number from 1 to 10, or leave blank.','error');return;
+      }
+      if(rating===row.rating)return;
+      rosterSaving=true;setControlsEnabled(false);
+      document.querySelectorAll('#tableBody input,#tableBody select,#tableBody button').forEach(el=>el.disabled=true);
+      try {
+        const {data,error}=await supabase.from('hff_team_builder_evaluations')
+          .upsert({order_id:row.order_id,rating},{onConflict:'order_id'}).select('rating').maybeSingle();
+        if(error||!data)throw error||new Error('Evaluation could not be saved.');
+        row.rating=data.rating==null?null:Number(data.rating);
+        showStatus('Evaluation saved.','success');
+      } catch(e) {showStatus('Evaluation was not saved: '+e.message,'error');}
+      finally{rosterSaving=false;setControlsEnabled(isAuthenticated);renderTable();}
+    };
+
     function renderTable() {
+      if(builderMode){renderBuilder();return;}
       const filteredRows = getFilteredRows();
       updateSummary(filteredRows);
 
@@ -1424,6 +1620,16 @@
     }
 
     function exportCsv() {
+      if(builderMode){
+        const headers=['Player','Division','Experience','Evaluation /10','Coaching Interest','Guardian','Email','Phone','Buddy Request','Team'];
+        const data=builderViewRows().map(r=>[r.player_name,r.division,r.experienceText,r.rating,({want:'Wants to coach',open:'Open to coaching',none:'No response'})[r.interest],r.guardianName,r.guardianEmail,r.guardianPhone,r.buddy,r.team_name]);
+        // Avoid spreadsheet formula interpretation of any user-entered text.
+        const safe=v=>csvEscape(typeof v==='string' && /^[=+\-@\t\r\n]/.test(v)?"'"+v:v);
+        const blob=new Blob([[headers,...data].map(r=>r.map(safe).join(',')).join('\n')],{type:'text/csv;charset=utf-8;'});
+        const url=URL.createObjectURL(blob),a=document.createElement('a');
+        a.href=url;a.download='team_builder_'+seasonScope.value+'.csv';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+        showStatus('Team Builder CSV downloaded.','success');return;
+      }
       const headers = [
         "Date",
         "Player Name",
@@ -1478,6 +1684,7 @@
     searchInput.addEventListener("input", renderTable);
     statusFilter.addEventListener("change", renderTable);
     seasonScope.addEventListener("change", renderTable);
+    [builderDivision,builderExperience,builderInterest,builderAssignment].forEach(el=>el.addEventListener('change',renderTable));
     applyBulkBtn.addEventListener("click", applyBulkAction);
     refreshBtn.addEventListener("click", loadRows);
 

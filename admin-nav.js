@@ -1,11 +1,13 @@
 (() => {
   if (document.getElementById('hffAdminNav')) return;
-  const current = (location.pathname.split('/').pop() || '').toLowerCase();
+  const page = (location.pathname.split('/').pop() || '').toLowerCase();
+  const current = page === 'registrations_database.html' && new URLSearchParams(location.search).get('view') === 'teams' ? page + '?view=teams' : page;
   const items = [
     ['admin-dashboard.html','Dashboard'],
     ['homepage-admin.html','Edit HFF Website'],
     ['rep-admin.html','Edit Hustle Website'],
     ['registrations_database.html','Registrations'],
+    ['registrations_database.html?view=teams','Team Builder'],
     ['adminaccess.html','Orders'],
     ['inventory-admin.html','Inventory'],
     ['shop-products-admin.html','Shop Products'],
