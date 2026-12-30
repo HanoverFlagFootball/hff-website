@@ -9,14 +9,19 @@ const refundCats=new Set(['refund','refund_failure','payment_failure_refund','pa
 const feeCats=new Set(['fee','stripe_fee','stripe_fx_fee','tax_fee','network_cost','payment_network_reserve_hold_fee']);
 const ignoredCats=new Set(['payout','payout_reversal','payout_cancel','payout_failure','transfer','transfer_reversal','topup','topup_reversal','reserve_transaction','reserve_hold','reserve_release','reserved_funds','payment_network_reserve_hold','payment_network_reserve_release','payout_minimum_balance_hold','payout_minimum_balance_release','advance','advance_funding']);
 const integer=n=>Number.isSafeInteger(n)?n:0;
-function reconcile(orders,entries,repSessions,snapshot,includeUnmatched=false){
+const registrationPrograms=new Set(['House League','Rep Team','Adult Flag','U18 Team']);
+const eligibleRegistration=o=>M.eligibleOrder(o)&&o.gross_cents>0&&registrationPrograms.has(o.program);
+function reconcile(orders,entries,repSessions,snapshot,includeUnmatched=false,reconciliations=[]){
   const base=M.makeRows(orders,[]), excluded=new Map(M.manualIncomeDuplicates(orders,entries).map(e=>[e.id,'Matches website sale']));
   const issues=[],auto=[],usedRep=new Set(),verified=new Set(),associations=new Map(),events=new Map(),refsToOrders=new Map(),repByRef=new Map();
-  const issue=(t,reason)=>issues.push({date:t.date||'',reference:t.id||t.checkoutReference||t.reference||'',category:t.category||'Reconciliation',currency:(t.currency||'cad').toUpperCase(),amount:t.amount??null,fee:t.fee??null,reason});
+  const candidates=[],savedActive=new Map(reconciliations.filter(r=>r.active!==false).map(r=>[r.transaction_id,r])),applied=new Map();
+  const reconciled=()=>[...savedActive.values()].map(r=>({...r,applied:applied.has(r.transaction_id),transaction:applied.get(r.transaction_id)||candidates.find(t=>t.id===r.transaction_id)||null}));
+  const result=(rows,autoCount)=>({rows,issues,excluded,usedRep,verified,autoCount,candidates,reconciled:reconciled()});
+  const issue=(t,reason)=>issues.push({date:t.date||'',reference:t.id||t.checkoutReference||t.reference||'',category:t.category||'Reconciliation',currency:(t.currency||'cad').toUpperCase(),amount:t.amount??null,fee:t.fee??null,reason,paymentIntentId:t.paymentIntentId||'',sourceId:t.sourceId||''});
   for(const o of orders)for(const r of orderRefs(o)){if(!refsToOrders.has(r))refsToOrders.set(r,[]);refsToOrders.get(r).push(o);}
   for(const r of repSessions)repByRef.set(r.checkout_reference,r);
   const txs=snapshot?.transactions;
-  if(!snapshot?.complete||!Array.isArray(txs))return {rows:M.makeRows(orders,entries),issues,excluded,usedRep,verified,autoCount:0};
+  if(!snapshot?.complete||!Array.isArray(txs))return result(M.makeRows(orders,entries),0);
   const charges=txs.filter(isCharge),chargeMatch=new Map(),byOrder=new Map(),blockedRefs=new Set();
   for(const t of charges){
     const match=[...new Set(refs(t).flatMap(r=>refsToOrders.get(r)||[]))];
@@ -40,6 +45,7 @@ function reconcile(orders,entries,repSessions,snapshot,includeUnmatched=false){
     if(m?.blocked){refs(t).forEach(r=>blockedRefs.add(r));continue;}
     if(t.currency!=='cad'||t.amount<=0){issue(t,'Non-CAD or non-positive charge; not counted as a CAD sale.');refs(t).forEach(r=>blockedRefs.add(r));continue;}
     if(m?.base){
+      if(savedActive.has(t.id))issue(t,'Saved reconciliation conflicts with a website payment reference; the original website sale is retained. Undo the saved mapping.');
       const b=m.base;
       if(byOrder.get(b.id).length!==1){issue(t,'Multiple Stripe charges match one website order; retain website amount for review.');refs(t).forEach(r=>blockedRefs.add(r));continue;}
       if(b.amount!==t.amount)issue(t,'Stripe charge differs from website amount; Stripe amount is used.');
@@ -52,15 +58,44 @@ function reconcile(orders,entries,repSessions,snapshot,includeUnmatched=false){
       verified.add(b.id);link=b;
     }else{
       const rep=repByRef.get(t.checkoutReference);
-      // Do not automatically count an orphan Stripe checkout when a reference-less website
-      // receipt may already describe the same charge.
       const possible=orders.some(o=>M.eligibleOrder(o)&&!orderRefs(o).length&&o.gross_cents===t.amount&&o.sale_date===t.date);
-      if(possible){issue(t,'Possible website receipt without Stripe references; match it before counting this charge.');refs(t).forEach(r=>blockedRefs.add(r));continue;}
-      if(!rep&&!['Rep Tryouts','Shop'].includes(t.programHint)&&!includeUnmatched){issue(t,'Unmatched Stripe charge; not included unless confirmed HFF-only account scope is enabled.');continue;}
-      link={...unknown(),program:rep?'Rep Tryouts':t.programHint||'Unclassified',season:rep?.season??null};
-      link=add(t,link,'sale',t.amount,rep?'Rep tryout payment':'Stripe payment (no website order)',t.taxCents??null);
-      if(rep)usedRep.add(rep.checkout_reference);
-      if(!rep)issue(t,'Included as Stripe-only income; check program/season and possible historical duplicates.');
+      const saved=savedActive.get(t.id);
+      // Never remap a paid Rep application or a normal website sale. Other unmatched
+      // positive CAD charges can be explicitly verified by an administrator.
+      const knownRep=!!rep||t.programHint==='Rep Tryouts';
+      if(!knownRep)candidates.push({...t,possibleDuplicate:possible});
+      if(saved&&!knownRep){
+        const target=orders.find(o=>o.order_id===saved.order_id);
+        const goodTax=saved.tax_cents==null||Number.isSafeInteger(saved.tax_cents)&&saved.tax_cents>=0&&saved.tax_cents<=t.amount;
+        const valid=saved.amount_cents===t.amount&&saved.payment_date===t.date&&goodTax&&
+          (saved.classification==='registration_payment'?!!target&&eligibleRegistration(target):saved.classification==='income'&&M.PROGRAMS.includes(saved.program)&&!saved.order_id);
+        if(!valid){
+          issue(t,'Saved Stripe reconciliation is invalid or its amount/date no longer matches. Edit or undo the mapping; no supplementary receipt counted.');
+          refs(t).forEach(r=>blockedRefs.add(r));continue;
+        }
+        const allocation=saved.classification==='registration_payment'?
+          {program:target.program,season:target.season??null,division:target.division||'',orderId:target.order_id}:
+          {program:saved.program,season:saved.season??null,division:saved.division||'',orderId:''};
+        const description=saved.classification==='registration_payment'?'Additional registration payment':saved.program==='Sponsorship'?'Sponsorship payment':'Other Stripe income';
+        let tax=saved.tax_cents??t.taxCents??null;
+        if(saved.tax_cents!=null&&t.taxCents!=null&&saved.tax_cents!==t.taxCents)issue(t,'Verified tax annotation differs from recorded Stripe checkout tax; review the annotation.');
+        link=add(t,allocation,'income',t.amount,description,tax,'reconciled-income');
+        link.reconciled=true;link.reconciliationId=t.id;
+        if(saved.notes)link.description+=' · '+saved.notes;
+        applied.set(t.id,t);
+        // Do not guess whether unrelated manual income is the same payment; flag it.
+        if(entries.some(e=>!e.voided_at&&e.entry_type==='income'&&e.amount_cents===t.amount&&e.entry_date===t.date&&!refs(t).includes(String(e.reference||'').trim())))
+          issue(t,'Possible same-date manual income with the same amount. Check the manual ledger for duplicate receipts.');
+      }else{
+        if(saved&&knownRep)issue(t,'Saved reconciliation conflicts with a paid Rep tryout. Undo the mapping.');
+        // A reference-less saved order may describe the same charge. Do not guess.
+        if(possible){issue(t,'Possible website receipt without Stripe references; verify whether this is a genuinely additional payment before reconciling.');refs(t).forEach(r=>blockedRefs.add(r));continue;}
+        if(!rep&&!['Rep Tryouts','Shop'].includes(t.programHint)&&!includeUnmatched){issue(t,'Unmatched Stripe charge; reconcile to an existing registration or other income.');continue;}
+        link={...unknown(),program:rep?'Rep Tryouts':t.programHint||'Unclassified',season:rep?.season??null};
+        link=add(t,link,'sale',t.amount,rep?'Rep tryout payment':'Stripe payment (no website order)',t.taxCents??null);
+        if(rep)usedRep.add(rep.checkout_reference);
+        if(!rep)issue(t,'Included as Stripe-only income; check program/season and possible historical duplicates.');
+      }
     }
     if(repByRef.has(t.checkoutReference))usedRep.add(t.checkoutReference);
     for(const r of refs(t))if(!associations.has(r))associations.set(r,link);else if(associations.get(r)!==link)associations.set(r,null);
@@ -83,8 +118,8 @@ function reconcile(orders,entries,repSessions,snapshot,includeUnmatched=false){
       if(refundCats.has(t.category)||refundCats.has(t.type)||['adjustment','payment_refund'].includes(t.type)&&String(t.sourceId||'').startsWith('dp_')){
         const dispute=['chargeback','chargeback_reversal','dispute','dispute_reversal'].includes(t.category)||String(t.sourceId||'').startsWith('dp_');
         let tax=null;
-        if(link.kind==='sale'&&link.taxKnown&&link.tax===0)tax=0;
-        else if(!dispute&&t.amount<0&&link.kind==='sale'&&link.taxKnown&&-t.amount===link.amount)tax=link.tax;
+        if(['sale','income'].includes(link.kind)&&link.taxKnown&&link.tax===0)tax=0;
+        else if(!dispute&&t.amount<0&&['sale','income'].includes(link.kind)&&link.taxKnown&&-t.amount===link.amount)tax=link.tax;
         if(t.amount)add(t,link,'refund',-t.amount,dispute?'Stripe dispute / chargeback activity':t.amount<0?'Stripe refund':'Stripe refund reversal',tax);
       }else if(feeCats.has(t.category)||feeCats.has(t.type)){
         add(t,link,'fee',-t.amount,'Stripe account fee',null,'account-fee');
@@ -104,7 +139,7 @@ function reconcile(orders,entries,repSessions,snapshot,includeUnmatched=false){
     const kind=e.entry_type;
     if(!['income','refund','fee'].includes(kind))continue;
     const rref=String(e.reference||'').trim();
-    const candidates=[...base,...auto].filter(r=> (kind==='income'?r.kind==='sale':r.kind===kind)&&(rref&&r.stripeRefs?.includes(rref)));
+    const candidates=[...base,...auto].filter(r=> (kind==='income'?r.kind==='sale'||r.kind==='income':r.kind===kind)&&(rref&&r.stripeRefs?.includes(rref)));
     const exact=candidates.filter(r=>r.amount===e.amount_cents);
     const linked=rowsByOrder.get((e.order_id||'')+'|'+kind)||[];
     const like=linked.filter(r=>r.amount===e.amount_cents);
@@ -122,8 +157,10 @@ function reconcile(orders,entries,repSessions,snapshot,includeUnmatched=false){
   }
   for(const r of auto)if(!r.taxKnown&&r.kind==='refund')issue({date:r.date,id:r.reference,amount:r.amount,category:'Refund / dispute'},'Tax portion unknown; confirm actual GST/HST reversal separately.');
   for(const p of snapshot.pendingCheckouts||[])issue({...p,date:p.timestamp?new Date(p.timestamp*1000).toISOString().slice(0,10):'',category:'Pending balance transaction'},'Paid checkout has no matching balance charge yet. Refresh later.');
+  for(const saved of savedActive.values())if(!applied.has(saved.transaction_id)&&!issues.some(i=>i.reference===saved.transaction_id))
+    issue({id:saved.transaction_id,date:saved.payment_date,amount:saved.amount_cents,category:'Saved Stripe reconciliation'},'Saved mapping has no eligible Stripe charge in this snapshot; supplementary amount not included.');
   const manual=M.makeRows(orders,entries).filter(r=>r.source==='Manual ledger'&&!excluded.has(r.id));
-  return {rows:[...base,...auto,...manual].sort((a,b)=>b.date.localeCompare(a.date)||a.kind.localeCompare(b.kind)||String(a.id).localeCompare(String(b.id))),issues,excluded,usedRep,verified,autoCount:auto.length};
+  return result([...base,...auto,...manual].sort((a,b)=>b.date.localeCompare(a.date)||a.kind.localeCompare(b.kind)||String(a.id).localeCompare(String(b.id))),auto.length);
 }
-const api={reconcile};if(typeof module==='object'&&module.exports)module.exports=api;else root.HFFStripeFinance=api;
+const api={reconcile,eligibleRegistration};if(typeof module==='object'&&module.exports)module.exports=api;else root.HFFStripeFinance=api;
 })(typeof window==='object'?window:globalThis);

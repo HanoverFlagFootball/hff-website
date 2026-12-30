@@ -15,9 +15,9 @@ const categories=['Equipment','Uniforms','Officials','Facilities','Insurance','A
 const defaults={income:'Other income',expense:'',refund:'Customer refund',fee:'Payment processing',tax_remittance:'GST/HST remittance',tax_recovery:'GST/HST refund received'};
 let userId=null,authEpoch=0,loadEpoch=0,loaded=false,orders=[],entries=[],details=[],repSessions=[],rows=[],thresholdCents=3000000,chosen=[],entryId=null,entryOriginal=null,detailId=null,txPage=1,ledgerPage=1,loadedAt='',selectedTab='overview',busy=false;
 let initializedFilters=false;
-let stripeSnapshot=null,stripeError='',stripeReport=null,stripeScope=false;
+let stripeSnapshot=null,stripeError='',stripeReport=null,stripeScope=false,reconciliations=[],orderNames=new Map(),reconcileId=null;
 function scopePreference(){try{return localStorage.getItem('hff-finance-stripe-scope:'+userId)==='1';}catch{return false;}}
-function setRows(){stripeReport=S.reconcile(orders,entries,repSessions,stripeSnapshot,stripeScope);rows=stripeReport.rows;}
+function setRows(){stripeReport=S.reconcile(orders,entries,repSessions,stripeSnapshot,stripeScope,reconciliations);rows=stripeReport.rows;}
 async function fetchStripe(force){
   const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),90000);
   try{
@@ -45,12 +45,12 @@ function fail(message){
   $('loadFailure').hidden=false;status('');
 }
 function resetPrivate(){
-  ++loadEpoch;stripeSnapshot=null;stripeError="";stripeReport=null;stripeScope=false;loaded=false;orders=[];entries=[];details=[];repSessions=[];rows=[];chosen=[];entryId=null;entryOriginal=null;detailId=null;initializedFilters=false;
+  ++loadEpoch;stripeSnapshot=null;stripeError="";stripeReport=null;stripeScope=false;reconciliations=[];orderNames=new Map();reconcileId=null;loaded=false;orders=[];entries=[];details=[];repSessions=[];rows=[];chosen=[];entryId=null;entryOriginal=null;detailId=null;initializedFilters=false;
   $('app').classList.add('hidden');$('report').hidden=true;adminControls(false);
-  for(const id of ['entryDialog','detailDialog'])if($(id).open)$(id).close();
-  for(const id of ['stats','revenueBars','cashSummary','programTable','divisionTable','expenseTable','productTable','seasonTable','transactionTable','ledgerTable','thresholdCards','quarterTable','taxSummary','reconcileSummary','refundTable','repTable','excludedTable','existingReceipt','stripeIssueTable','stripeStatus','costBreakdownTotals','costBreakdownTable','ledgerScopeNote','ledgerPager'])$(id).replaceChildren();
-  for(const id of ['entryForm','detailForm'])$(id).reset();
-  $('entryOrder').replaceChildren();
+  for(const id of ['entryDialog','detailDialog','reconcileDialog'])if($(id).open)$(id).close();
+  for(const id of ['stats','revenueBars','cashSummary','programTable','divisionTable','expenseTable','productTable','seasonTable','transactionTable','ledgerTable','thresholdCards','quarterTable','taxSummary','reconcileSummary','refundTable','repTable','excludedTable','existingReceipt','stripeIssueTable','stripeStatus','costBreakdownTotals','costBreakdownTable','ledgerScopeNote','ledgerPager','savedReconTable','savedReconCount','reconcilePaymentSummary','reconcilePaymentLink','reconcileOrderSummary'])$(id).replaceChildren();
+  for(const id of ['entryForm','detailForm','reconcileForm'])$(id).reset();
+  $('entryOrder').replaceChildren();$('reconcileOrder').replaceChildren();
   $('ledgerSearch').value='';$('ledgerKind').value='all';$('ledgerSource').value='all';$('includeVoids').checked=false;$('includeVoids').disabled=false;
   selectedTab='overview';ledgerPage=txPage=1;
 }
@@ -104,17 +104,19 @@ async function load(message='',forceStripe=false){
   adminControls(false);$('loadFailure').hidden=true;status('Loading financial records and Stripe activity…');$('report').hidden=true;
   loaded=false;
   try{
-    const [o,en,d,r,s,stripeResult]=await Promise.all([
+    const [o,en,d,r,s,stripeResult,recon,names]=await Promise.all([
       paginated(()=>sb.rpc('hff_financial_order_rows').order('sale_date').order('order_id')),
       paginated(()=>sb.from('hff_financial_entries').select('*').order('entry_date').order('id')),
       paginated(()=>sb.from('hff_financial_order_details').select('order_id,season_override,program_override,division_override,tax_cents').order('order_id')),
       paginated(()=>sb.rpc('hff_financial_rep_sessions').order('paid_date').order('checkout_reference')),
       sb.from('hff_financial_settings').select('monitor_threshold_cents').eq('id',1).single(),
-      fetchStripe(forceStripe)
+      fetchStripe(forceStripe),
+      paginated(()=>sb.from('hff_financial_stripe_reconciliations').select('*').order('transaction_id')),
+      paginated(()=>sb.rpc('hff_financial_reconciliation_order_names').order('order_id'))
     ]);
     if(s.error||!s.data)throw s.error||Error('Financial settings are missing.');
     if(epoch!==loadEpoch||owner!==userId)return;
-    orders=o;entries=en;details=d;repSessions=r;thresholdCents=Number(s.data.monitor_threshold_cents);
+    orders=o;entries=en;details=d;repSessions=r;reconciliations=recon;orderNames=new Map(names.map(n=>[n.order_id,n.player_name||'']));thresholdCents=Number(s.data.monitor_threshold_cents);
     stripeError=stripeResult.error||"";if(stripeResult.snapshot)stripeSnapshot=stripeResult.snapshot;setRows();
     loadedAt=new Intl.DateTimeFormat('en-CA',{dateStyle:'medium',timeStyle:'short',timeZone:'America/Toronto'}).format(new Date());
     initFilters();loaded=true;$('report').hidden=false;adminControls(true);render();status(message,message?'ok':'');
@@ -182,8 +184,8 @@ function render(){
   const repMissing=missingRep().length;
   const synced=stripeSnapshot?new Date(stripeSnapshot.syncedAt).toLocaleString('en-CA',{timeZone:'America/Toronto'}):'';
   $('stripeStatus').className='status '+(stripeError||!stripeSnapshot?'error':'ok');
-  $('stripeStatus').textContent=stripeError?(stripeSnapshot?'Stripe refresh failed. Showing last successful snapshot ('+synced+' ET); totals may be stale. ':'Stripe not synchronized. Showing website and manual records only; fees/refunds may be missing. ')+stripeError:'Stripe synchronized '+synced+' ET · '+stripeReport.verified.size+' matched website charge(s) · '+stripeReport.autoCount+' automatic financial entries.';
-  $('reportNotice').innerHTML='<strong>Recorded figures, not final accounting profit.</strong> '+(stripeSnapshot?'Stripe charge amounts, fees and refund/dispute activity are reconciled without modifying orders. ':'Stripe fees and refunds are not confirmed. ')+esc(s.unknownTaxOrders+' sale(s) have no confirmed tax split. '+stripeReport.issues.length+' Stripe item(s) need review across all dates.')+(warnings?' '+esc(warnings+' marked refund(s) need verification.'):'')+(repMissing?' '+esc(repMissing+' paid Rep checkout(s) need verification.'):'')+(duplicateCount?' '+esc(duplicateCount+' overlapping manual entry(s) excluded from totals; originals retained.'):'')+' <button class="btn light mini no-print" data-tab-jump="tax" type="button">Review reconciliation</button>';
+  $('stripeStatus').textContent=stripeError?(stripeSnapshot?'Stripe refresh failed. Showing last successful snapshot ('+synced+' ET); totals may be stale. ':'Stripe not synchronized. Showing website and manual records only; additional income, fees and refunds may be missing. ')+stripeError:'Stripe synchronized '+synced+' ET · '+stripeReport.verified.size+' matched website charge(s) · '+stripeReport.autoCount+' automatic financial entries.';
+  $('reportNotice').innerHTML='<strong>Recorded figures, not final accounting profit.</strong> '+(stripeSnapshot?'Stripe charge amounts, fees and refund/dispute activity are reconciled without modifying orders. ':'Stripe fees and refunds are not confirmed. ')+esc(s.unknownTaxOrders+' receipt(s) have no confirmed tax split. '+stripeReport.issues.length+' Stripe item(s) need review across all dates.')+(warnings?' '+esc(warnings+' marked refund(s) need verification.'):'')+(repMissing?' '+esc(repMissing+' paid Rep checkout(s) need verification.'):'')+(duplicateCount?' '+esc(duplicateCount+' overlapping manual entry(s) excluded from totals; originals retained.'):'')+' <button class="btn light mini no-print" data-tab-jump="tax" type="button">Review reconciliation</button>';
   const programs=M.groups(chosen,r=>r.program).sort((a,b)=>b.netRevenue-a.netRevenue);
   const max=Math.max(1,...programs.map(g=>Math.max(0,g.netRevenue)));
   $('revenueBars').innerHTML=programs.some(g=>g.gross||g.refunds)?programs.filter(g=>g.gross||g.refunds).map(g=>'<div class="bar-row"><span>'+esc(g.name)+'</span><div class="bar-track"><div class="bar-fill" style="width:'+Math.max(0,Math.min(100,100*g.netRevenue/max))+'%"></div></div><span class="bar-val">'+esc(money(g.netRevenue))+'</span></div>').join(''):'<div class="muted">No revenue recorded for this period.</div>';
@@ -211,12 +213,17 @@ function paginate(list,requested,size,target,kind){
   $(target).innerHTML='<span class="muted">'+(list.length?(start+1)+'–'+end+' of '+list.length:'0 entries')+'</span><div class="actions"><button class="btn light mini" data-page="'+kind+'" data-step="-1" '+(page===1?'disabled':'')+'>Previous</button><span class="muted">Page '+page+' / '+max+'</span><button class="btn light mini" data-page="'+kind+'" data-step="1" '+(page===max?'disabled':'')+'>Next</button></div>';
   return list.slice(start,end);
 }
+function stripePaymentLink(t){
+  const pi=t?.paymentIntentId||'',ch=t?.sourceId||t?.chargeId||'';
+  const id=/^pi_[A-Za-z0-9_]+$/.test(pi)?pi:/^ch_[A-Za-z0-9_]+$/.test(ch)?ch:null;
+  return id?'<a class="ledger-detail-link" href="https://dashboard.stripe.com/payments/'+esc(id)+'" target="_blank" rel="noopener noreferrer">View in Stripe ↗</a>':'';
+}
 function renderTransactions(){
   const kind=$('kindFilter').value;
   const list=chosen.filter(r=>(kind==='all'||kind===r.kind)&&searchMatch(r,$('search').value));
   const page=paginate(list,txPage,Number($('txPageSize').value),'txPager','tx');
   table('transactionTable',['Date','Type','Reference / description','Program','Season',nh('Amount'),nh('GST/HST'), 'Actions'],
-    page.map(r=>row(cell(r.date),td(tag(r.source==='Stripe sync'&&r.kind==='sale'?'Stripe sale':labels[r.kind]||r.kind)+(r.stripeVerified?' '+tag('Stripe','ok'):'')),cell([r.reference,r.description||r.category].filter(Boolean).join(' · '),'wrap-text'),
+    page.map(r=>row(cell(r.date),td(tag(r.reconciled?r.category:r.source==='Stripe sync'&&r.kind==='sale'?'Stripe sale':labels[r.kind]||r.kind)+(r.stripeVerified?' '+tag('Stripe','ok'):'')),cell([r.reference,r.orderId&&r.source==='Stripe sync'?'Order '+(orders.find(o=>o.order_id===r.orderId)?.order_no||r.orderId):'',r.description||r.category].filter(Boolean).join(' · '),'wrap-text'),
       cell(r.program+(r.division?' · '+r.division:'')),cell(r.season??'—'),num(r.amount),cell(!r.taxKnown?'Unknown':money(r.tax),'num'),
       td(r.source==='Stripe sync'?tag('Automatic','ok'):r.kind==='sale'?action('Details','details',r.id)+(r.stripeVerified?'':' '+action('Refund','refund',r.id)+' '+action('Fee','fee',r.id)):action('Edit','edit',r.id)+(r.receiptPath?' '+action('Receipt','receipt',r.id):'')))));
 }
@@ -287,14 +294,101 @@ function renderTax(s){
   totalsList('taxSummary',[['GST/HST included in receipts',money(s.taxCollected)],['GST/HST returned with refunds',money(s.taxReturned)],['Net collected',money(s.netTaxCollected)],['GST/HST included in expenses / fees',money(s.expenseTax)],['Verified recoverable amount',money(s.recoverable)],['Remittances paid',money(s.remitted)],['Refunds received from tax authority',money(s.authorityRefund)],['Recorded period tax movement',money(s.trackedTaxBalance)]]);
   const warnings=M.refundWarnings(rows),rep=missingRep(),excluded=orders.filter(o=>!M.eligibleOrder(o));
   const all=M.summarize(rows),unassigned=rows.filter(r=>r.season==null).length,dupes=stripeReport.excluded.size;
-  $('reconcileSummary').innerHTML='<div class="notice"><p>Stripe payouts are transfers, not new income. Account scope: '+esc(stripeScope?'All eligible CAD Stripe activity (HFF-only account)':'Matched HFF activity only')+'. Compare with Stripe payout reports, bank records and expenses. Unknown tax is not estimated; Stripe fee tax is not assumed recoverable. '+esc(stripeSnapshot?'Stripe data is read-only.':'Stripe has not synchronized; review fees and refunds before relying on totals.')+'</p><p>'+esc('Fees recorded: '+money(all.fees)+' · Refunds / disputes: '+money(all.refunds)+' · Sales without confirmed tax: '+all.unknownTaxOrders+' · Entries without season: '+unassigned+' · Manual overlaps excluded: '+dupes)+'</p></div>';
+  $('reconcileSummary').innerHTML='<div class="notice"><p>Stripe payouts are transfers, not new income. Account scope: '+esc(stripeScope?'All eligible CAD Stripe activity (HFF-only account)':'Matched HFF activity only')+'. Compare with Stripe payout reports, bank records and expenses. Unknown tax is not estimated; Stripe fee tax is not assumed recoverable. '+esc(stripeSnapshot?'Stripe data is read-only.':'Stripe has not synchronized; review fees and refunds before relying on totals.')+'</p><p>'+esc('Fees recorded: '+money(all.fees)+' · Refunds / disputes: '+money(all.refunds)+' · Receipts without confirmed tax: '+all.unknownTaxOrders+' · Entries without season: '+unassigned+' · Manual overlaps excluded: '+dupes)+'</p></div>';
   $('stripeIssueCount').textContent=stripeReport.issues.length;
-  table('stripeIssueTable',['Date','Category / reference','Currency','Amount','Fee','Reason'],stripeReport.issues.map(t=>row(cell(t.date),cell([t.category,t.reference].filter(Boolean).join(' · '),'wrap-text'),cell(t.currency),cell(t.amount==null?'—':t.currency==='CAD'?money(t.amount):t.amount+' minor units','num'),cell(t.fee==null?'—':t.currency==='CAD'?money(t.fee):t.fee+' minor units','num'),cell(t.reason,'wrap-text'))),stripeSnapshot?'No Stripe reconciliation issues identified.':'Stripe data has not synchronized.');
+  const candidateIds=new Set(stripeReport.candidates.map(t=>t.id));
+  const reconciledIds=new Set(stripeReport.reconciled.map(r=>r.transaction_id));
+  table('stripeIssueTable',['Date','Category / reference','Currency','Amount','Fee','Reason','Actions'],stripeReport.issues.map(t=>row(
+    cell(t.date),td(esc([t.category,t.reference].filter(Boolean).join(' · '))+(stripePaymentLink(t)?'<div>'+stripePaymentLink(t)+'</div>':''),'wrap-text'),
+    cell(t.currency),cell(t.amount==null?'—':t.currency==='CAD'?money(t.amount):t.amount+' minor units','num'),cell(t.fee==null?'—':t.currency==='CAD'?money(t.fee):t.fee+' minor units','num'),
+    cell(t.reason,'wrap-text'),td(candidateIds.has(t.reference)&&!stripeError?action(reconciledIds.has(t.reference)?'Edit reconciliation':'Reconcile','reconcile',t.reference):'—')
+  )),stripeSnapshot?'No Stripe reconciliation issues identified.':'Stripe data has not synchronized.');
+  $('savedReconCount').textContent=stripeReport.reconciled.length;
+  table('savedReconTable',['Payment date','Payment / classification','Linked registration or program',nh('Amount'),'Status','Actions'],stripeReport.reconciled.map(r=>{
+    const o=orders.find(o=>o.order_id===r.order_id);
+    return row(cell(r.payment_date),td(esc(r.transaction_id)+'<div class="muted">'+esc(r.classification==='registration_payment'?'Additional registration payment':'Other income')+'</div>'+(stripePaymentLink(r.transaction)?'<div>'+stripePaymentLink(r.transaction)+'</div>':''),'wrap-text'),
+      cell(o?registrationLabel(o):[r.program,r.season,r.division].filter(Boolean).join(' · '),'wrap-text'),num(r.amount_cents),
+      td(r.applied?tag(stripeError?'Last snapshot':'Reconciled',stripeError?'warn':'ok'):tag('Not applied','warn')),
+      td((candidateIds.has(r.transaction_id)&&!stripeError?action('Edit','reconcile',r.transaction_id)+' ':'')+action('Undo','undo-reconcile',r.transaction_id,'danger')));
+  }),'No saved Stripe reconciliations.');
+
 
   $('refundCount').textContent=warnings.length;$('repCount').textContent=rep.length;$('excludedCount').textContent=excluded.length;
   table('refundTable',['Order','Date','Program',nh('Original charge'),'Action'],warnings.map(r=>row(cell(r.reference),cell(r.date),cell(r.program),num(r.amount),td(action('Record actual refund','refund',r.id)))),'No flagged orders without a linked refund entry.');
   table('repTable',['Checkout reference','Paid date',nh('Applications'),'Action'],rep.map(r=>row(cell(r.checkout_reference,'wrap-text'),cell(r.paid_date||'Check Stripe'),cell(r.applications,'num'),td(action('Record verified income','rep',r.checkout_reference)))),'No unreconciled Rep tryout checkouts.');
   table('excludedTable',['Order','Date','Status','Currency','Amount','Reason'],excluded.map(o=>row(cell(o.order_no||o.order_id),cell(o.sale_date),cell(o.order_status),cell(o.currency||'Missing'),cell(o.gross_cents===null?'Missing':dollars(o.gross_cents)),cell(String(o.checkout_reference||'').startsWith('cs_test_')?'Stripe test mode':String(o.currency||'').toLowerCase()!=='cad'?'Not confirmed CAD':!Number.isSafeInteger(o.gross_cents)||o.gross_cents<0?'Invalid amount':'Unsupported status / date'))),'No orders excluded.');
+}
+function registrationLabel(o){
+  return ['Order '+(o.order_no||o.order_id),orderNames.get(o.order_id),o.program,o.division||'Unassigned division',o.season?'Season '+o.season:'Unassigned season',o.sale_date,money(o.gross_cents)].filter(Boolean).join(' · ');
+}
+function currentReconcileTx(){return stripeReport?.candidates.find(t=>t.id===reconcileId);}
+function updateReconcileOrders(preferred){
+  const search=$('reconcileOrderSearch').value.trim().toLowerCase();
+  const current=preferred??$('reconcileOrder').value;
+  const options=orders.filter(S.eligibleRegistration).filter(o=>!search||registrationLabel(o).toLowerCase().includes(search)||(current&&o.order_id===current))
+    .sort((a,b)=>b.sale_date.localeCompare(a.sale_date)||String(b.order_no).localeCompare(String(a.order_no))).map(o=>[o.order_id,registrationLabel(o)]);
+  fill($('reconcileOrder'),options,['','Select original registration']);
+  $('reconcileOrder').value=options.some(([id])=>id===current)?current:'';
+  updateReconcileOrderSummary();
+}
+function updateReconcileOrderSummary(){
+  const o=orders.find(o=>o.order_id===$('reconcileOrder').value),t=currentReconcileTx();
+  $('reconcileOrderSummary').hidden=!o||!t;
+  if(!o||!t){$('reconcileOrderSummary').textContent='';return;}
+  const other=rows.filter(r=>r.reconciled&&r.orderId===o.order_id&&r.reconciliationId!==t.id).reduce((sum,r)=>sum+r.amount,0);
+  const original=rows.find(r=>r.kind==='sale'&&r.orderId===o.order_id)?.amount??o.gross_cents;
+  $('reconcileOrderSummary').textContent=registrationLabel(o)+' · Original receipt '+money(original)+' + other linked payments '+money(other)+' + this payment '+money(t.amount)+' = '+money(original+other+t.amount)+' gross registration receipts, before refunds. One existing registration.';
+}
+function reconcileTypeChanged(){
+  const linked=$('reconcileType').value==='registration_payment';
+  $('reconcileRegistrationFields').hidden=!linked;$('reconcileIncomeFields').hidden=linked;
+  $('reconcileOrder').required=linked;$('reconcileProgram').required=!linked;
+}
+function openReconcile(id){
+  if(!loaded||busy||stripeError||!stripeSnapshot)return;
+  const t=stripeReport.candidates.find(t=>t.id===id);if(!t)return;
+  reconcileId=id;
+  const saved=reconciliations.find(r=>r.transaction_id===id&&r.active!==false);
+  $('reconcileForm').reset();dialogStatus('reconcileStatus','');
+  $('reconcilePaymentSummary').textContent=money(t.amount)+' received · '+t.date+' · Stripe fee '+money(t.fee)+' · '+t.id+(t.possibleDuplicate?' · Possible duplicate website receipt: verify this is an additional payment.':'');
+  $('reconcilePaymentLink').innerHTML=stripePaymentLink(t)||'Find this balance transaction in Stripe using its reference above.';
+  $('reconcileType').value=saved?.classification||'registration_payment';
+  $('reconcileOrderSearch').value='';$('reconcileCorrectDivision').value='';
+  $('reconcileProgram').value=saved?.program||'Sponsorship';$('reconcileSeason').value=saved?.season??'';$('reconcileDivision').value=saved?.division||'';
+  $('reconcileTax').value=dollars(saved?.tax_cents??t.taxCents);$('reconcileNotes').value=saved?.notes||'';$('reconcileConfirmed').checked=false;
+  updateReconcileOrders(saved?.order_id||'');reconcileTypeChanged();
+  $('reconcileDialog').showModal();
+}
+$('reconcileType').onchange=reconcileTypeChanged;
+$('reconcileOrderSearch').addEventListener('input',()=>updateReconcileOrders());
+$('reconcileOrder').onchange=()=>{$('reconcileCorrectDivision').value='';updateReconcileOrderSummary();};
+$('reconcileForm').addEventListener('submit',async e=>{
+  e.preventDefault();if(busy||!loaded||stripeError)return;
+  try{
+    const t=currentReconcileTx();if(!t)throw Error('Payment is no longer available. Refresh Stripe.');
+    if(!$('reconcileConfirmed').checked)throw Error('Verify the payment in Stripe first.');
+    const classification=$('reconcileType').value,linked=classification==='registration_payment';
+    const o=linked?orders.find(o=>o.order_id===$('reconcileOrder').value):null;
+    if(linked&&(!o||!S.eligibleRegistration(o)))throw Error('Select the original paid registration.');
+    const tax=M.cents($('reconcileTax').value,true);
+    if(tax!==null&&tax>t.amount)throw Error('Verified tax cannot exceed this payment.');
+    const corrected=linked?$('reconcileCorrectDivision').value.trim()||null:null;
+    if(corrected&&corrected!==o.division&&!confirm('Change the original registration’s financial reporting division from '+(o.division||'unassigned')+' to '+corrected+'? The actual player/team assignment is not changed.'))return;
+    const stored={p_transaction_id:t.id,p_classification:classification,p_order_id:o?.order_id||null,p_program:linked?null:$('reconcileProgram').value,
+      p_season:linked?null:getSeason('reconcileSeason'),p_division:linked?null:$('reconcileDivision').value.trim()||null,
+      p_amount_cents:t.amount,p_payment_date:t.date,p_tax_cents:tax,p_notes:$('reconcileNotes').value.trim(),p_correct_order_division:corrected};
+    busy=true;$('saveReconcile').disabled=true;dialogStatus('reconcileStatus','Saving…');
+    const {error}=await sb.rpc('hff_financial_save_stripe_reconciliation',stored);if(error)throw error;
+    $('reconcileDialog').close();await load('Stripe payment reconciliation saved. No Stripe payment or registration was changed.');
+  }catch(err){dialogStatus('reconcileStatus',err.message||'Could not save reconciliation.');}
+  finally{busy=false;$('saveReconcile').disabled=false;}
+});
+async function undoReconcile(id){
+  if(busy||!loaded||!reconciliations.some(r=>r.transaction_id===id&&r.active!==false))return;
+  if(!confirm('Undo this financial mapping? The payment returns to the review list. Any separately saved original order division correction will remain. Stripe payments and registrations are unchanged.'))return;
+  busy=true;
+  try{const {error}=await sb.rpc('hff_financial_undo_stripe_reconciliation',{p_transaction_id:id});if(error)throw error;await load('Reconciliation undone.');}
+  catch(err){status(err.message||'Could not undo reconciliation.','error');}finally{busy=false;}
 }
 function getSeason(id){const v=$(id).value.trim();if(!v)return null;const n=Number(v);if(!Number.isInteger(n)||n<2000||n>2100)throw Error('Enter a valid league season (2000–2100).');return n;}
 function setLinkedOrder(){
@@ -447,6 +541,8 @@ document.addEventListener('click',e=>{
   if(!b.dataset.action)return;
   const id=b.dataset.id;
   switch(b.dataset.action){
+    case 'reconcile':openReconcile(id);break;
+    case 'undo-reconcile':undoReconcile(id);break;
     case 'details':openDetails(id);break;
     case 'refund':openEntry('refund',null,id);break;
     case 'fee':openEntry('fee',null,id);break;
@@ -456,7 +552,7 @@ document.addEventListener('click',e=>{
     case 'rep':{const session=repSessions.find(x=>x.checkout_reference===id);if(session)openEntry('income',null,null,session);break;}
   }
 });
-for(const id of ['entryDialog','detailDialog'])$(id).addEventListener('cancel',e=>{if(busy)e.preventDefault();});
+for(const id of ['entryDialog','detailDialog','reconcileDialog'])$(id).addEventListener('cancel',e=>{if(busy)e.preventDefault();});
 $('mode').onchange=()=>{populateYears($('mode').value==='season'?null:String(M.today().slice(0,4)));txPage=ledgerPage=1;render();};
 for(const id of ['year','quarter','program'])$(id).onchange=()=>{txPage=ledgerPage=1;render();};
 for(const id of ['search','kindFilter','txPageSize'])$(id).addEventListener(id==='search'?'input':'change',()=>{txPage=1;renderTransactions();});
@@ -472,5 +568,5 @@ $('addExpense').onclick=()=>openEntry('expense');$('addEntry').onclick=()=>openE
 fill($('entryType'),Object.entries(labels).filter(([k])=>k!=='sale'));
 fill($('kindFilter'),Object.entries(labels),['all','All types']);
 fill($('ledgerKind'),[['operating','Operating costs (included)'],...Object.entries(labels).filter(([k])=>k!=='sale')],['all','All entries']);
-fill($('entryProgram'),M.PROGRAMS);fill($('detailProgram'),M.PROGRAMS.filter(p=>p!=='General overhead'),['','Use detected program']);
+fill($('reconcileProgram'),M.PROGRAMS);fill($('entryProgram'),M.PROGRAMS);fill($('detailProgram'),M.PROGRAMS.filter(p=>p!=='General overhead'),['','Use detected program']);
 adminControls(false);authenticate();

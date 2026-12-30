@@ -56,8 +56,9 @@
     for(const r of rows){
       if(r.kind==='sale'||r.kind==='income'){
         s.gross+=r.amount;s.taxCollected+=r.tax;
+        if(!r.taxKnown)s.unknownTaxOrders++;
         if(r.kind==='sale'){
-          s.paidOrders++;if(!r.taxKnown)s.unknownTaxOrders++;
+          s.paidOrders++;
           if(r.program==='House League')s.houseRegistrations++;
         }
       }else if(r.kind==='refund'){s.refunds+=r.amount;s.taxReturned+=r.tax;}
