@@ -1,6 +1,8 @@
 /* HFF admin finance UI. The browser never receives Stripe secrets or private registration payloads. */
 'use strict';
 const M=window.HFFFinance;
+const S=window.HFFStripeFinance;
+const STRIPE_REPORT_URL="https://hff-server.onrender.com/admin/financials/stripe";
 const sb=supabase.createClient('https://wnhzgxnwlmohfldnhhyt.supabase.co','sb_publishable_x5Xkl7tfpUwhz_ENftiaqQ_am915vqY');
 const $=id=>document.getElementById(id);
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -13,6 +15,24 @@ const categories=['Equipment','Uniforms','Officials','Facilities','Insurance','A
 const defaults={income:'Other income',expense:'',refund:'Customer refund',fee:'Payment processing',tax_remittance:'GST/HST remittance',tax_recovery:'GST/HST refund received'};
 let userId=null,authEpoch=0,loadEpoch=0,loaded=false,orders=[],entries=[],details=[],repSessions=[],rows=[],thresholdCents=3000000,chosen=[],entryId=null,entryOriginal=null,detailId=null,txPage=1,ledgerPage=1,loadedAt='',selectedTab='overview',busy=false;
 let initializedFilters=false;
+let stripeSnapshot=null,stripeError='',stripeReport=null,stripeScope=false;
+function scopePreference(){try{return localStorage.getItem('hff-finance-stripe-scope:'+userId)==='1';}catch{return false;}}
+function setRows(){stripeReport=S.reconcile(orders,entries,repSessions,stripeSnapshot,stripeScope);rows=stripeReport.rows;}
+async function fetchStripe(force){
+  const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),90000);
+  try{
+    const {data,error}=await sb.auth.getSession();
+    if(error||!data?.session?.access_token)throw Error('Administrator session unavailable.');
+    const response=await fetch(STRIPE_REPORT_URL+(force?'?refresh=1':''),{headers:{Authorization:'Bearer '+data.session.access_token},cache:'no-store',signal:controller.signal});
+    if(!response.ok)throw Error('Stripe report unavailable (HTTP '+response.status+').');
+    const snapshot=await response.json();
+    if(snapshot.complete!==true||!Array.isArray(snapshot.transactions)||!snapshot.syncedAt)throw Error('Incomplete Stripe response.');
+    return {snapshot};
+  }catch(e){return {error:e.name==='AbortError'?'Stripe synchronization timed out.':(e.message||'Stripe synchronization failed.')};}
+  finally{clearTimeout(timeout);}
+}
+function missingRep(){return M.repUnrecorded(repSessions,entries.filter(e=>!stripeReport?.excluded.has(e.id))).filter(r=>!stripeReport?.usedRep.has(r.checkout_reference));}
+
 
 function status(message,kind=''){const el=$('status');el.className='status'+(kind?' '+kind:'');el.textContent=message;el.hidden=!message;}
 function dialogStatus(id,message){const el=$(id);el.textContent=message;el.hidden=!message;}
@@ -25,10 +45,10 @@ function fail(message){
   $('loadFailure').hidden=false;status('');
 }
 function resetPrivate(){
-  ++loadEpoch;loaded=false;orders=[];entries=[];details=[];repSessions=[];rows=[];chosen=[];entryId=null;entryOriginal=null;detailId=null;initializedFilters=false;
+  ++loadEpoch;stripeSnapshot=null;stripeError="";stripeReport=null;stripeScope=false;loaded=false;orders=[];entries=[];details=[];repSessions=[];rows=[];chosen=[];entryId=null;entryOriginal=null;detailId=null;initializedFilters=false;
   $('app').classList.add('hidden');$('report').hidden=true;adminControls(false);
   for(const id of ['entryDialog','detailDialog'])if($(id).open)$(id).close();
-  for(const id of ['stats','revenueBars','cashSummary','programTable','divisionTable','expenseTable','productTable','seasonTable','transactionTable','ledgerTable','thresholdCards','quarterTable','taxSummary','reconcileSummary','refundTable','repTable','excludedTable','existingReceipt'])$(id).replaceChildren();
+  for(const id of ['stats','revenueBars','cashSummary','programTable','divisionTable','expenseTable','productTable','seasonTable','transactionTable','ledgerTable','thresholdCards','quarterTable','taxSummary','reconcileSummary','refundTable','repTable','excludedTable','existingReceipt','stripeIssueTable','stripeStatus'])$(id).replaceChildren();
   for(const id of ['entryForm','detailForm'])$(id).reset();
   $('entryOrder').replaceChildren();
 }
@@ -46,7 +66,7 @@ async function authenticate(){
       userId=null;resetPrivate();$('login').classList.remove('hidden');$('loginStatus').textContent='An HFF administrator account is required.';return;
     }
     if(userId===user.id&&loaded)return;
-    userId=user.id;$('login').classList.add('hidden');$('app').classList.remove('hidden');
+    userId=user.id;stripeScope=scopePreference();$('stripeScope').checked=stripeScope;$('login').classList.add('hidden');$('app').classList.remove('hidden');
     await load();
   }catch(e){if(epoch===authEpoch){userId=null;resetPrivate();$('login').classList.remove('hidden');$('loginStatus').textContent=e.message||'Could not verify administrator access.';}}
 }
@@ -76,23 +96,24 @@ async function paginated(makeQuery){
     if(from>=1000000)throw Error('Result limit reached; a complete report could not be loaded.');
   }
 }
-async function load(message=''){
+async function load(message='',forceStripe=false){
   if(!userId)return;
   const epoch=++loadEpoch,owner=userId;
-  adminControls(false);$('loadFailure').hidden=true;status('Loading financial records…');$('report').hidden=true;
+  adminControls(false);$('loadFailure').hidden=true;status('Loading financial records and Stripe activity…');$('report').hidden=true;
   loaded=false;
   try{
-    const [o,en,d,r,s]=await Promise.all([
+    const [o,en,d,r,s,stripeResult]=await Promise.all([
       paginated(()=>sb.rpc('hff_financial_order_rows').order('sale_date').order('order_id')),
       paginated(()=>sb.from('hff_financial_entries').select('*').order('entry_date').order('id')),
       paginated(()=>sb.from('hff_financial_order_details').select('order_id,season_override,program_override,division_override,tax_cents').order('order_id')),
       paginated(()=>sb.rpc('hff_financial_rep_sessions').order('paid_date').order('checkout_reference')),
-      sb.from('hff_financial_settings').select('monitor_threshold_cents').eq('id',1).single()
+      sb.from('hff_financial_settings').select('monitor_threshold_cents').eq('id',1).single(),
+      fetchStripe(forceStripe)
     ]);
     if(s.error||!s.data)throw s.error||Error('Financial settings are missing.');
     if(epoch!==loadEpoch||owner!==userId)return;
     orders=o;entries=en;details=d;repSessions=r;thresholdCents=Number(s.data.monitor_threshold_cents);
-    rows=M.makeRows(orders,entries);
+    stripeError=stripeResult.error||"";if(stripeResult.snapshot)stripeSnapshot=stripeResult.snapshot;setRows();
     loadedAt=new Intl.DateTimeFormat('en-CA',{dateStyle:'medium',timeStyle:'short',timeZone:'America/Toronto'}).format(new Date());
     initFilters();loaded=true;$('report').hidden=false;adminControls(true);render();status(message,message?'ok':'');
   }catch(e){if(epoch===loadEpoch&&owner===userId)fail('Financial data could not load: '+(e.message||'Unknown error'));}
@@ -151,14 +172,17 @@ function render(){
   ];
   $('stats').innerHTML=items.map(([l,v,h,c])=>'<article class="tile"><div class="eyebrow">'+esc(l)+'</div><div class="value '+(c||'')+'">'+esc(typeof v==='number'?money(v):v)+'</div><div class="caption">'+esc(h)+'</div></article>').join('');
   const warnings=M.refundWarnings(rows).length;
-  const duplicateCount=M.manualIncomeDuplicates(orders,entries).length;
-  const repMissing=M.repUnrecorded(repSessions,entries).length;
-  $('reportNotice').innerHTML='<strong>Recorded figures, not a reconciled profit statement.</strong> Website sales use saved order totals and Toronto-local order dates. Enter verified Stripe fees, refunds, other income and expenses; unentered amounts are not estimated. '+esc(s.unknownTaxOrders+' order(s) in this report have no confirmed tax split.')+(warnings?' '+esc(warnings+' marked refund(s) need a linked entry.'):'')+(repMissing?' '+esc(repMissing+' paid Rep checkout(s) need an amount from Stripe.'):'')+(duplicateCount?' '+esc(duplicateCount+' manual income(s) match website payment references and have been excluded.'):'')+' <button class="btn light mini no-print" data-tab-jump="tax" type="button">Review reconciliation</button>';
+  const duplicateCount=stripeReport.excluded.size;
+  const repMissing=missingRep().length;
+  const synced=stripeSnapshot?new Date(stripeSnapshot.syncedAt).toLocaleString('en-CA',{timeZone:'America/Toronto'}):'';
+  $('stripeStatus').className='status '+(stripeError||!stripeSnapshot?'error':'ok');
+  $('stripeStatus').textContent=stripeError?(stripeSnapshot?'Stripe refresh failed. Showing last successful snapshot ('+synced+' ET); totals may be stale. ':'Stripe not synchronized. Showing website and manual records only; fees/refunds may be missing. ')+stripeError:'Stripe synchronized '+synced+' ET · '+stripeReport.verified.size+' matched website charge(s) · '+stripeReport.autoCount+' automatic financial entries.';
+  $('reportNotice').innerHTML='<strong>Recorded figures, not final accounting profit.</strong> '+(stripeSnapshot?'Stripe charge amounts, fees and refund/dispute activity are reconciled without modifying orders. ':'Stripe fees and refunds are not confirmed. ')+esc(s.unknownTaxOrders+' sale(s) have no confirmed tax split. '+stripeReport.issues.length+' Stripe item(s) need review across all dates.')+(warnings?' '+esc(warnings+' marked refund(s) need verification.'):'')+(repMissing?' '+esc(repMissing+' paid Rep checkout(s) need verification.'):'')+(duplicateCount?' '+esc(duplicateCount+' overlapping manual entry(s) excluded from totals; originals retained.'):'')+' <button class="btn light mini no-print" data-tab-jump="tax" type="button">Review reconciliation</button>';
   const programs=M.groups(chosen,r=>r.program).sort((a,b)=>b.netRevenue-a.netRevenue);
   const max=Math.max(1,...programs.map(g=>Math.max(0,g.netRevenue)));
   $('revenueBars').innerHTML=programs.some(g=>g.gross||g.refunds)?programs.filter(g=>g.gross||g.refunds).map(g=>'<div class="bar-row"><span>'+esc(g.name)+'</span><div class="bar-track"><div class="bar-fill" style="width:'+Math.max(0,Math.min(100,100*g.netRevenue/max))+'%"></div></div><span class="bar-val">'+esc(money(g.netRevenue))+'</span></div>').join(''):'<div class="muted">No revenue recorded for this period.</div>';
   totalsList('cashSummary',[
-    ['Gross recorded receipts',money(s.gross)],['Refunds recorded',money(s.refunds)],['Net GST/HST collected',money(s.netTaxCollected)],
+    ['Gross recorded receipts',money(s.gross)],['Refunds / dispute activity',money(s.refunds)],['Net GST/HST collected',money(s.netTaxCollected)],
     ['Operating costs paid (gross)',money(s.expenseGross)],['Of which: payment fees',money(s.fees)],['Verified recoverable tax',money(s.recoverable)],
     ['GST/HST remitted',money(s.remitted)],['GST/HST refunds received',money(s.authorityRefund)],['Recorded net cash movement',money(s.cashMovement)]
   ]);
@@ -186,24 +210,24 @@ function renderTransactions(){
   const list=chosen.filter(r=>(kind==='all'||kind===r.kind)&&searchMatch(r,$('search').value));
   const page=paginate(list,txPage,Number($('txPageSize').value),'txPager','tx');
   table('transactionTable',['Date','Type','Reference / description','Program','Season',nh('Amount'),nh('GST/HST'), 'Actions'],
-    page.map(r=>row(cell(r.date),td(tag(labels[r.kind]||r.kind)),cell([r.reference,r.description||r.category].filter(Boolean).join(' · '),'wrap-text'),
-      cell(r.program+(r.division?' · '+r.division:'')),cell(r.season??'—'),num(r.amount),cell(r.kind==='sale'&&!r.taxKnown?'Not entered':money(r.tax),'num'),
-      td(r.kind==='sale'?action('Details','details',r.id)+' '+action('Refund','refund',r.id)+' '+action('Fee','fee',r.id):action('Edit','edit',r.id)+(r.receiptPath?' '+action('Receipt','receipt',r.id):'')))));
+    page.map(r=>row(cell(r.date),td(tag(r.source==='Stripe sync'&&r.kind==='sale'?'Stripe sale':labels[r.kind]||r.kind)+(r.stripeVerified?' '+tag('Stripe','ok'):'')),cell([r.reference,r.description||r.category].filter(Boolean).join(' · '),'wrap-text'),
+      cell(r.program+(r.division?' · '+r.division:'')),cell(r.season??'—'),num(r.amount),cell(!r.taxKnown?'Unknown':money(r.tax),'num'),
+      td(r.source==='Stripe sync'?tag('Automatic','ok'):r.kind==='sale'?action('Details','details',r.id)+(r.stripeVerified?'':' '+action('Refund','refund',r.id)+' '+action('Fee','fee',r.id)):action('Edit','edit',r.id)+(r.receiptPath?' '+action('Receipt','receipt',r.id):'')))));
 }
 function ledgerRows(){
-  const f=filters(),entryRows=rows.filter(r=>r.source==='Manual ledger');const byId=new Map(entryRows.map(r=>[r.id,r]));const duplicateIds=new Set(M.manualIncomeDuplicates(orders,entries).map(e=>e.id));
+  const f=filters(),entryRows=rows.filter(r=>r.source==='Manual ledger');const byId=new Map(entryRows.map(r=>[r.id,r]));const duplicateIds=stripeReport.excluded;
   const orderMap=new Map(orders.map(o=>[o.order_id,o]));
   return entries.map(e=>{
     const active=byId.get(e.id),o=orderMap.get(e.order_id);
     const r=active||{id:e.id,date:e.entry_date,kind:e.entry_type,program:o?.program||e.program,season:o?(o.season??e.season):e.season,
       category:e.category,description:e.description,counterparty:e.counterparty,reference:e.reference,amount:e.amount_cents,tax:e.tax_cents,division:e.division,receiptPath:e.receipt_path};
-    return {...r,voidedAt:e.voided_at,voidReason:e.void_reason,duplicate:duplicateIds.has(e.id)};
+    return {...r,voidedAt:e.voided_at,voidReason:e.void_reason,duplicate:duplicateIds.get(e.id)||''};
   }).filter(r=>matches(r,f)&&(!r.voidedAt||$('includeVoids').checked)&&($('ledgerKind').value==='all'||$('ledgerKind').value===r.kind)&&searchMatch(r,$('ledgerSearch').value)).sort((a,b)=>b.date.localeCompare(a.date)||String(a.id).localeCompare(String(b.id)));
 }
 function renderLedger(){
   const list=ledgerRows(),page=paginate(list,ledgerPage,50,'ledgerPager','ledger');
   table('ledgerTable',['Date','Type / status','Category','Supplier / description','Program','Season',nh('Amount'),nh('Tax'),'Actions'],
-    page.map(r=>row(cell(r.date),td(tag(labels[r.kind]||r.kind)+(r.voidedAt?' '+tag('Voided','bad'):r.duplicate?' '+tag('Excluded: matches website sale','warn'):'')),
+    page.map(r=>row(cell(r.date),td(tag(labels[r.kind]||r.kind)+(r.voidedAt?' '+tag('Voided','bad'):r.duplicate?' '+tag('Excluded: '+r.duplicate,'warn'):'')),
       cell(r.category),cell([r.counterparty,r.description,r.reference,r.voidReason].filter(Boolean).join(' · '),'wrap-text'),cell(r.program),cell(r.season??'—'),num(r.amount),num(r.tax),
       td((r.receiptPath?action('Receipt','receipt',r.id)+' ':'')+(r.voidedAt?'':action('Edit','edit',r.id)+' '+action('Void','void',r.id,'danger'))))));
 }
@@ -213,9 +237,12 @@ function renderTax(s){
   $('thresholdCards').innerHTML=cards.map(([l,v])=>'<div class="tile"><div class="eyebrow">'+esc(l)+'</div><div class="value">'+esc(money(v))+'</div><div class="meter"><span class="'+(v>=thresholdCents*.85?'warn':'')+'" style="width:'+Math.min(100,Math.max(0,100*v/thresholdCents))+'%"></span></div><div class="caption">'+esc(pct(v/thresholdCents)+' of '+money(thresholdCents))+' '+(v>thresholdCents?tag('Above monitoring amount','warn'):'')+'</div></div>').join('');
   table('quarterTable',['Calendar quarter',nh('Recorded receipts before refunds'),nh('Rolling 4-quarter total'),'Monitor'],m.quarters.map(q=>row(cell(q.label),cell(q.future?'—':money(q.quarter),'num'),cell(q.future?'—':money(q.rolling),'num'),td(q.future?'Future quarter':q.quarter>thresholdCents||q.rolling>thresholdCents?tag('Above amount','warn'):tag('Below / at amount','ok')))));
   totalsList('taxSummary',[['GST/HST included in receipts',money(s.taxCollected)],['GST/HST returned with refunds',money(s.taxReturned)],['Net collected',money(s.netTaxCollected)],['GST/HST included in expenses / fees',money(s.expenseTax)],['Verified recoverable amount',money(s.recoverable)],['Remittances paid',money(s.remitted)],['Refunds received from tax authority',money(s.authorityRefund)],['Recorded period tax movement',money(s.trackedTaxBalance)]]);
-  const warnings=M.refundWarnings(rows),rep=M.repUnrecorded(repSessions,entries),excluded=orders.filter(o=>!M.eligibleOrder(o));
-  const all=M.summarize(rows),unassigned=rows.filter(r=>r.season==null).length,dupes=M.manualIncomeDuplicates(orders,entries).length;
-  $('reconcileSummary').innerHTML='<div class="notice"><p>Compare these recorded amounts with Stripe transactions and payout reports, bank records, and receipts. Stripe payout deposits must not be entered as new revenue when the original sales are already included.</p><p>'+esc('Fees entered: '+money(all.fees)+' · Refunds entered: '+money(all.refunds)+' · Orders without confirmed tax split: '+all.unknownTaxOrders+ ' · Entries without season: '+unassigned+' · Duplicate manual incomes excluded: '+dupes)+'. No automatic fee or refund synchronization is enabled.</p><p>Refund checkboxes in operational tracking are not proof of a refund amount. Verify actual refund amounts and dates in Stripe, then record them here.</p></div>';
+  const warnings=M.refundWarnings(rows),rep=missingRep(),excluded=orders.filter(o=>!M.eligibleOrder(o));
+  const all=M.summarize(rows),unassigned=rows.filter(r=>r.season==null).length,dupes=stripeReport.excluded.size;
+  $('reconcileSummary').innerHTML='<div class="notice"><p>Stripe payouts are transfers, not new income. Account scope: '+esc(stripeScope?'All eligible CAD Stripe activity (HFF-only account)':'Matched HFF activity only')+'. Compare with Stripe payout reports, bank records and expenses. Unknown tax is not estimated; Stripe fee tax is not assumed recoverable. '+esc(stripeSnapshot?'Stripe data is read-only.':'Stripe has not synchronized; review fees and refunds before relying on totals.')+'</p><p>'+esc('Fees recorded: '+money(all.fees)+' · Refunds / disputes: '+money(all.refunds)+' · Sales without confirmed tax: '+all.unknownTaxOrders+' · Entries without season: '+unassigned+' · Manual overlaps excluded: '+dupes)+'</p></div>';
+  $('stripeIssueCount').textContent=stripeReport.issues.length;
+  table('stripeIssueTable',['Date','Category / reference','Currency','Amount','Fee','Reason'],stripeReport.issues.map(t=>row(cell(t.date),cell([t.category,t.reference].filter(Boolean).join(' · '),'wrap-text'),cell(t.currency),cell(t.amount==null?'—':t.currency==='CAD'?money(t.amount):t.amount+' minor units','num'),cell(t.fee==null?'—':t.currency==='CAD'?money(t.fee):t.fee+' minor units','num'),cell(t.reason,'wrap-text'))),stripeSnapshot?'No Stripe reconciliation issues identified.':'Stripe data has not synchronized.');
+
   $('refundCount').textContent=warnings.length;$('repCount').textContent=rep.length;$('excludedCount').textContent=excluded.length;
   table('refundTable',['Order','Date','Program',nh('Original charge'),'Action'],warnings.map(r=>row(cell(r.reference),cell(r.date),cell(r.program),num(r.amount),td(action('Record actual refund','refund',r.id)))),'No flagged orders without a linked refund entry.');
   table('repTable',['Checkout reference','Paid date',nh('Applications'),'Action'],rep.map(r=>row(cell(r.checkout_reference,'wrap-text'),cell(r.paid_date||'Check Stripe'),cell(r.applications,'num'),td(action('Record verified income','rep',r.checkout_reference)))),'No unreconciled Rep tryout checkouts.');
@@ -353,10 +380,11 @@ $('thresholdForm').addEventListener('submit',async e=>{
 });
 function exportCSV(){
   if(!loaded)return;
+  if((stripeError||!stripeSnapshot||stripeReport.issues.length)&&!confirm('This report has unresolved or unavailable Stripe reconciliation data. Export recorded amounts anyway?'))return;
   const headers=['Date (Toronto)','League season','Program','Division','Type','Category','Reference','Website order ID','Stripe checkout reference','Stripe payment reference','Supplier / payer','Description','Gross amount CAD','Included GST/HST CAD','Verified recoverable GST/HST CAD','Net revenue effect CAD','Operating cost effect CAD','Net cash movement CAD','Source','Tax confirmed','Private receipt attached'];
   const csv=M.csv([headers,...chosen.map(r=>{
     const x=M.summarize([r]);
-    return [r.date,r.season??'',r.program,r.division,labels[r.kind],r.category,r.reference,r.orderId,r.checkoutReference||'',r.paymentReference||'',r.counterparty,r.description,r.amount/100,r.kind==='sale'&&!r.taxKnown?'':r.tax/100,r.recoverable/100,x.netRevenue/100,x.operatingCosts/100,x.cashMovement/100,r.source,r.taxKnown?'Yes':'No',r.receiptPath?'Yes':'No'];
+    return [r.date,r.season??'',r.program,r.division,labels[r.kind],r.category,r.reference,r.orderId,r.checkoutReference||'',r.paymentReference||'',r.counterparty,r.description,r.amount/100,!r.taxKnown?'':r.tax/100,r.recoverable/100,x.netRevenue/100,x.operatingCosts/100,x.cashMovement/100,r.source,r.taxKnown?'Yes':'No',r.receiptPath?'Yes':'No'];
   })]);
   const f=filters(),name='HFF-Financials-'+f.mode+'-'+(f.mode==='all'?'all':f.year+(f.mode==='calendar'&&f.quarter!=='all'?'-Q'+f.quarter:''))+'.csv';
   const url=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -384,7 +412,13 @@ $('mode').onchange=()=>{populateYears($('mode').value==='season'?null:String(M.t
 for(const id of ['year','quarter','program'])$(id).onchange=()=>{txPage=ledgerPage=1;render();};
 for(const id of ['search','kindFilter','txPageSize'])$(id).addEventListener(id==='search'?'input':'change',()=>{txPage=1;renderTransactions();});
 for(const id of ['ledgerSearch','ledgerKind','includeVoids'])$(id).addEventListener(id==='ledgerSearch'?'input':'change',()=>{ledgerPage=1;renderLedger();});
-$('refresh').onclick=()=>load();$('export').onclick=exportCSV;$('printBtn').onclick=()=>{showTab('overview');window.print();};
+$('refresh').onclick=()=>load('',true);
+$('stripeScope').onchange=()=>{
+  if(!loaded)return;
+  if($('stripeScope').checked&&!confirm('Only enable this if this Stripe account receives exclusively Hanover Flag Football payments. Unmatched receipts and account-level fees may need review. Continue?')){$('stripeScope').checked=false;return;}
+  stripeScope=$('stripeScope').checked;try{localStorage.setItem('hff-finance-stripe-scope:'+userId,stripeScope?'1':'0');}catch{}
+  setRows();populateYears($('year').value);txPage=ledgerPage=1;render();
+};$('export').onclick=exportCSV;$('printBtn').onclick=()=>{showTab('overview');window.print();};
 $('addExpense').onclick=()=>openEntry('expense');$('addEntry').onclick=()=>openEntry('income');
 fill($('entryType'),Object.entries(labels).filter(([k])=>k!=='sale'));
 fill($('kindFilter'),Object.entries(labels),['all','All types']);
