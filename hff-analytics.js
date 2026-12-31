@@ -8,7 +8,10 @@ const ss=(key,value)=>{try{if(value===undefined)return sessionStorage.getItem(ke
 // This storage is a preference only, never a visitor ID. Remove any ID from
 // the earlier local-only patch. Do not access HFF account/session information.
 let declined=false;try{localStorage.removeItem('hff_analytics_visitor_v1');sessionStorage.removeItem('hff_analytics_session_v1');declined=localStorage.getItem('hff_analytics_choice_v1')==='no';}catch{}
-const privacy=()=>navigator.globalPrivacyControl===true||navigator.doNotTrack==='1'||window.doNotTrack==='1'||declined;
+// GPC's do-not-sell/share preference is respected by limiting this feature to
+// internal aggregate counters, never advertising, visitor profiles or data sale.
+// Keep broader Do Not Track and explicit previous HFF opt-out preferences.
+const privacy=()=>navigator.doNotTrack==='1'||window.doNotTrack==='1'||declined;
 let warned=false;
 function warn(reason){
  if(warned)return;warned=true;
