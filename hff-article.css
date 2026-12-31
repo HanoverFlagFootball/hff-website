@@ -1,0 +1,83 @@
+/* Article styling uses the existing HFF site theme and navigation. */
+.hff-article-main { max-width: 1060px; margin: 0 auto; padding: 32px 22px 56px; }
+.hff-article-back { display: inline-flex; gap: .6rem; align-items: center; color: #333; font-weight: 800; text-decoration: none; margin: 0 0 26px; }
+.hff-article-back:hover { text-decoration: underline; }
+.hff-article-shell { background: #fff; border: 1px solid #d9dee7; border-radius: 5px; overflow: hidden; }
+.hff-article-header { padding: clamp(22px,5vw,56px) clamp(20px,6vw,78px) 26px; }
+.hff-article-category { color: #c8102e; letter-spacing: .09em; text-transform: uppercase; font-weight: 900; font-size: .8rem; margin: 0 0 12px; }
+.hff-article-header h1 { font-size: clamp(2rem,4.7vw,3.35rem); line-height: 1.08; letter-spacing: -.035em; margin: 0 0 16px; color: #111; overflow-wrap: anywhere; }
+.hff-article-deck { color: #4f5867; line-height: 1.5; font-size: clamp(1.05rem,2vw,1.23rem); margin: 0 0 18px; overflow-wrap: anywhere; }
+.hff-article-cover { width: 100%; height: auto; max-height: 680px; object-fit: contain; display: block; background: #eee; }
+.hff-article-body { color: #202630; overflow-wrap: anywhere; font-size: 17px; line-height: 1.72; }
+.hff-article-content { padding: clamp(24px,5vw,52px) clamp(20px,6vw,78px); max-width: 920px; margin: 0 auto; }
+.hff-article-body h2 { color: #151515; font-size: clamp(1.4rem,2.5vw,1.8rem); line-height: 1.25; margin: 1.65em 0 .55em; letter-spacing: -.015em; }
+.hff-article-body h3 { color: #151515; font-size: 1.24rem; line-height: 1.3; margin: 1.25em 0 .5em; }
+.hff-article-body > :first-child { margin-top: 0; }
+.hff-article-body p { margin: 0 0 1em; }
+.hff-article-body ul,.hff-article-body ol { padding-left: 1.4em; margin: 0 0 1.2em; }
+.hff-article-body li { margin: 0 0 .45em; }
+.hff-article-body figure { margin: 1.6em 0; }
+.hff-article-body figure img { max-width: 100%; height: auto; display: block; margin: 0 auto; border-radius: 4px; }
+.hff-article-body a { color: #a00d26; text-decoration: underline; }
+.hff-article-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.hff-article-button { background: #111; color: #fff; border: 1px solid #111; border-radius: 4px; font: inherit; font-weight: 800; padding: 10px 16px; cursor: pointer; }
+.hff-article-button.secondary { color: #111; background: #fff; border-color: #c9ced7; }
+.hff-article-button:disabled { opacity: .55; cursor: not-allowed; }
+.hff-feedback { margin: 44px 0 0; padding: clamp(18px,4vw,32px); border: 1px solid #d9dee7; border-top: 4px solid #111; border-radius: 4px; background: #f6f7f9; }
+.hff-feedback h2 { margin: 0 0 12px; font-size: 1.5rem; }
+.hff-feedback p { margin: 0 0 18px; line-height: 1.55; color: #555d69; }
+.hff-feedback fieldset { min-width: 0; margin: 0 0 22px; padding: 0; border: 0; }
+.hff-feedback legend { font-weight: 800; margin-bottom: 8px; padding: 0; overflow-wrap: anywhere; }
+.hff-feedback .rating-choice { display: flex; align-items: center; gap: 10px; padding: 7px 0; cursor: pointer; }
+.hff-feedback label.field-label { display: block; font-weight: 800; margin: 0 0 7px; }
+.hff-feedback textarea,.hff-feedback input[type=email] { font: inherit; width: 100%; border: 1px solid #b8c1cb; border-radius: 4px; padding: 10px; background: white; margin: 0 0 18px; }
+.hff-feedback textarea { min-height: 120px; resize: vertical; }
+.hff-feedback .feedback-trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+.hff-feedback .feedback-status { font-size: .95rem; color: #b00020; margin: 10px 0 0; }
+.hff-feedback .feedback-success { color: #146c43; font-weight: 800; margin: 0; }
+.hff-article-message { padding: 32px 22px; background: white; border: 1px solid #d9dee7; border-radius: 4px; }
+.hff-article-shell[hidden],.hff-feedback[hidden],.hff-article-cover[hidden],.hff-article-message[hidden] { display: none !important; }
+
+/* Homepage editor's post dialog: scoped so the existing editor and Hustle page stay intact. */
+.hff-story-dialog { width: min(1000px, 96vw); max-height: 92vh; color: #111827; border: 1px solid #d9dee7; border-radius: 8px; padding: 0; overflow: auto; background: #fff; box-shadow: 0 25px 80px #0005; font: 15px Arial, sans-serif; }
+.hff-story-dialog::backdrop { background: #11182799; }
+.hff-story-dialog * { box-sizing: border-box; }
+.hff-story-dialog .dialog-head { position: sticky; top: 0; background: #fff; z-index: 2; padding: 16px 20px; border-bottom: 1px solid #dfe3e9; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.hff-story-dialog h2 { margin: 0; font-size: 1.3rem; }
+.hff-story-dialog .dialog-content { padding: 20px; }
+.hff-story-dialog .dialog-actions { position: sticky; bottom: 0; background: #fff; border-top: 1px solid #dfe3e9; padding: 14px 20px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; z-index: 2; }
+.hff-story-dialog .dialog-actions .push { margin-left: auto; }
+.hff-story-dialog .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.hff-story-dialog .full { grid-column: 1 / -1; }
+.hff-story-dialog label { display: block; font-weight: 800; margin: 0 0 6px; }
+.hff-story-dialog .field { min-width: 0; }
+.hff-story-dialog input:not([type=checkbox]),.hff-story-dialog select,.hff-story-dialog textarea { width: 100%; font: inherit; border: 1px solid #b8c1cb; border-radius: 4px; padding: 10px; color: #111827; background: white; }
+.hff-story-dialog textarea { resize: vertical; min-height: 75px; }
+.hff-story-dialog p.help { font-size: .87rem; color: #5f6b7a; line-height: 1.4; margin: 5px 0 0; }
+.hff-story-dialog .secondary-section { border-top: 1px solid #e4e7eb; padding-top: 18px; margin-top: 18px; }
+.hff-story-dialog .secondary-section h3 { font-size: 1rem; margin: 0 0 10px; }
+.hff-story-dialog .editor-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 12px; }
+.hff-story-dialog #hffArticleBody { height: 320px; font-family: ui-monospace, Consolas, monospace; line-height: 1.5; }
+.hff-story-dialog .editor-preview { height: 320px; overflow: auto; padding: 12px; background: #fafafa; border: 1px solid #dfe3e9; border-radius: 4px; font-size: 14px; }
+.hff-story-dialog .editor-preview h2 { font-size: 1.18rem; }
+.hff-story-dialog .format-bar { display: flex; gap: 5px; flex-wrap: wrap; margin: 8px 0; }
+.hff-story-dialog .format-bar button,.hff-story-dialog .small-button { background: #fff; color: #111; border: 1px solid #c9ced7; border-radius: 4px; padding: 7px 10px; font: inherit; font-size: .85rem; font-weight: 800; cursor: pointer; }
+.hff-story-dialog button:disabled { opacity: .5; cursor: not-allowed; }
+.hff-story-dialog .cover-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.hff-story-dialog .cover-preview { width: 150px; aspect-ratio: 16/10; object-fit: cover; background: #eee; border-radius: 4px; }
+.hff-story-dialog .question-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.hff-story-dialog .question-row input { flex: 1; }
+.hff-story-dialog .error { color: #b00020; font-size: .9rem; margin: 0; }
+.hff-story-dialog .response-card { border: 1px solid #dfe3e9; padding: 12px; border-radius: 4px; margin: 10px 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.hff-story-dialog .response-card p { margin: 7px 0 0; }
+.hff-story-dialog .response-list { max-height: 400px; overflow: auto; }
+.hff-story-dialog [hidden] { display: none !important; }
+.hff-story-post-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 0 11px 11px; }
+.hff-story-post-actions button { font: inherit; font-size: .78rem; font-weight: 800; cursor: pointer; padding: 6px 10px; background: #111; color: white; border: none; border-radius: 4px; }
+.hff-story-post-actions .post-state { font-size: .73rem; color: #5f6b7a; font-weight: 800; }
+@media(max-width: 680px) {
+  .hff-story-dialog .form-grid,.hff-story-dialog .editor-grid { grid-template-columns: 1fr; }
+  .hff-story-dialog .editor-preview { height: 250px; }
+  .hff-story-dialog .dialog-actions .push { margin-left: 0; }
+  .hff-article-main { padding: 22px 12px 36px; }
+}

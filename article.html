@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Latest from HFF | Hanover Flag Football</title>
+  <meta name="description" content="News, announcements and stories from Hanover Flag Football.">
+  <link rel="icon" href="favicon.png">
+  <link rel="stylesheet" href="site-theme.css?v=20261229">
+  <link rel="stylesheet" href="hff-article.css?v=20261231">
+  <style>body{margin:0;background:#f4f5f7;color:#111827;font-family:Arial,Helvetica,sans-serif}*{box-sizing:border-box}</style>
+</head>
+<body>
+  <header class="site-header"><div id="site-nav"></div></header>
+  <main class="hff-article-main">
+    <a class="hff-article-back" href="index.html#latestStories">← Latest from HFF</a>
+    <div id="articleMessage" class="hff-article-message" role="status">Loading article…</div>
+    <article class="hff-article-shell" id="articleShell" hidden>
+      <header class="hff-article-header">
+        <p class="hff-article-category" id="articleCategory"></p>
+        <h1 id="articleTitle"></h1>
+        <p class="hff-article-deck" id="articleDescription"></p>
+        <div class="hff-article-actions">
+          <button class="hff-article-button secondary" id="shareArticle" type="button">Copy article link</button>
+          <a href="#feedback" id="feedbackLink" hidden>Share your feedback</a>
+        </div>
+        <span id="shareStatus" role="status"></span>
+      </header>
+      <img class="hff-article-cover" id="articleCover" hidden alt="">
+      <div class="hff-article-content">
+        <div class="hff-article-body" id="articleBody"></div>
+        <section class="hff-feedback" id="feedback" aria-labelledby="feedbackTitle" hidden></section>
+      </div>
+    </article>
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="nav.js"></script>
+  <script src="hff-article-format.js?v=20261231"></script>
+  <script src="hff-article-page.js?v=20261231"></script>
+</body>
+</html>
