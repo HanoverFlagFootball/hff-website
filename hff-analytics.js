@@ -21,20 +21,39 @@ function send(kind,source='',target='',slot=''){
  if(privacy()||!['http:','https:'].includes(here.protocol))return;
  try{
  fetch(C.url+'/rest/v1/rpc/hff_basic_track',{method:'POST',headers:{apikey:C.key,'Content-Type':'application/json'},body:JSON.stringify({p_kind:kind,p_page:page,p_source:source,p_target:target,p_slot:slot}),keepalive:true,credentials:'omit',referrerPolicy:'no-referrer'})
- .then(async r=>{if(!r.ok){warn('HTTP '+r.status);return;}if(typeof r.json==='function'){try{if(await r.json()===false)warn('counter rejected by database');}catch{}}}).catch(()=>warn('network or browser restriction'));
+ .then(async r=>{if(!r.ok){warn('HTTP '+r.status);return;}if(typeof r.json==='function'){try{if(await r.json()===false){if(kind==='view'&&slot==='visit-v1')send('view',source);else warn('counter rejected by database');}}catch{}}}).catch(()=>warn('network or browser restriction'));
  }catch{warn('request could not be started');}
 }
-// No popup, ID, cookies, fingerprint, per-visit records, session stitching,
-// form recording, dwell timing or transmitted raw URL/referrer.
+// No popup, visitor ID, tracking cookies, fingerprint, per-visit records,
+// session stitching, form recording, dwell timing or transmitted raw URL/referrer.
+// A timestamp stays in sessionStorage to approximate a tab's visit start.
+// The timestamp is never sent to Supabase; only an aggregate counter is sent.
+const VISIT_KEY='hff_basic_visit_activity_v1',VISIT_IDLE_MS=30*60*1000;
+function touchVisit(){
+ try{
+  const now=Date.now(),raw=sessionStorage.getItem(VISIT_KEY),previous=Number(raw);
+  const start=raw===null||!Number.isFinite(previous)||previous<=0||previous>now||now-previous>=VISIT_IDLE_MS;
+  sessionStorage.setItem(VISIT_KEY,String(now));
+  return {measured:true,start};
+ }catch{return {measured:false,start:false};}
+}
 function initTrack(){
+ if(privacy())try{sessionStorage.removeItem(VISIT_KEY);}catch{}
  // Respect an existing decline preference across tabs without adding public UI.
  addEventListener('storage',e=>{
   if(e.key==='hff_analytics_choice_v1'||e.key===null){
-   try{declined=localStorage.getItem('hff_analytics_choice_v1')==='no';}catch{}
+   try{declined=localStorage.getItem('hff_analytics_choice_v1')==='no';if(declined)sessionStorage.removeItem(VISIT_KEY);}catch{}
   }
  });
  // Queue only once when a real page is displayed, not when prerendered.
- let sent=false;const view=()=>{if(!sent&&!privacy()&&document.visibilityState==='visible'){sent=true;send('view',M.classify(document.referrer,here));}};
+ let sent=false;const view=()=>{
+  if(sent||privacy()||!['http:','https:'].includes(here.protocol)||document.visibilityState!=='visible')return;
+  sent=true;
+  const source=M.classify(document.referrer,here),v=touchVisit();
+  // The slot is a fixed measurement-coverage label, not a session ID.
+  send('view',source,'',v.measured?'visit-v1':'');
+  if(v.start)send('visit',source);
+ };
  view();document.addEventListener('visibilitychange',view);
  document.addEventListener('click',e=>{if(privacy()||!e.isTrusted)return;const a=e.target.closest?.('a[href]');if(!a)return;const c=M.linkInfo(a);if(c)send('click','',c.target,c.element);},true);
 }
