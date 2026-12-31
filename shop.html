@@ -952,5 +952,9 @@
   document.body.classList.add('shop-closed');
   HFFSeasonal.get('shop_open').then(open=>{ SHOP_OPEN=open; document.body.classList.toggle('shop-closed',!open); });
 </script>
+<!-- HFF Analytics: additive tracking -->
+<script defer src="hff-analytics-config.js?v=1"></script>
+<script defer src="hff-analytics-model.js?v=basic4"></script>
+<script defer src="hff-analytics.js?v=basic4"></script>
 </body>
 </html>

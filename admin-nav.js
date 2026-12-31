@@ -4,6 +4,7 @@
   const current = page === 'registrations_database.html' && new URLSearchParams(location.search).get('view') === 'teams' ? page + '?view=teams' : page;
   const items = [
     ['admin-dashboard.html','Dashboard'],
+    ['analytics-admin.html','Analytics'],
     ['homepage-admin.html','Edit HFF Website'],
     ['rep-admin.html','Edit Hustle Website'],
     ['registrations_database.html','Registrations'],
