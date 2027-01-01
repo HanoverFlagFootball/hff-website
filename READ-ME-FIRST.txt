@@ -1,0 +1,36 @@
+HFF ADMIN ORGANIZATION AND PLAYERS UPDATE
+January 1, 2027
+
+IMPORTANT: Do not replace the entire Website folder. Do not replace anything in hff-stripe-backend. Do not copy this instruction file into the website repository.
+
+This patch is based on the most recent uploaded Website (7).zip. It changes only the website admin interface. No SQL, Render, Stripe, email or registration changes are required.
+
+Copy these seven files into your existing Website folder (not the backend folder):
+  admin-dashboard.html          replace
+  admin-nav.js                  replace
+  registrations_database.html   replace
+  teams-admin.html              replace
+  players-admin.html            new
+  players-admin.js              new
+  players-admin-model.js        new
+
+If you have edited any of the four replacement files since uploading Website (7).zip, compare those changes before replacing them.
+
+In Windows Command Prompt:
+cd /d "C:\Users\kyleb\OneDrive\Desktop\Desktop\Folders\Football\Website"
+git status --short
+git add admin-dashboard.html admin-nav.js registrations_database.html teams-admin.html players-admin.html players-admin.js players-admin-model.js
+git commit -m "Organize admin dashboard and add player health directory"
+git push origin main
+
+After the GitHub Pages deployment, open Admin Dashboard and hard refresh (Ctrl+F5).
+1. Verify all four sections appear and the navigation groups open.
+2. Open Players. Check the season, division and team filters.
+3. Check both All Players and Health Concerns. Compare a real registration against the results.
+4. Click a name in Registrations or Team Builder, and then in Teams.
+5. Sign out, and confirm Players prompts for admin sign-in. Check a normal parent account cannot enter.
+6. Hard refresh any old admin page still showing the previous navigation.
+
+Health Concerns uses paid, non-refunded registration records and paid/free confirmed rep tryout applications from existing data. Explicit responses such as "None" and "N/A" are not treated as health concerns. Unknown historical seasons remain visible under All seasons / Season not recorded; records are not linked by name alone. Separate applications and unlinked registrations are separate records, not inferred identities. The page does not collect or copy new personal information. Existing Supabase permissions remain unchanged; live RLS policies were not inspected for this patch. No new access is granted, and the page checks administrator status before reading data.
+
+No deployment or live database check was performed in ChatGPT; JavaScript syntax and synthetic model tests passed.

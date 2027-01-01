@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Players | HFF Admin</title><link rel="icon" href="favicon.png">
+<script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script defer src="admin-nav.js?v=20270101-groups1"></script>
+<script defer src="players-admin-model.js?v=1"></script><script defer src="players-admin.js?v=1"></script>
+<style>
+:root{--line:#d9dee7;--page:#f4f5f7;--muted:#667085}*{box-sizing:border-box}body{margin:0;background:var(--page);font-family:Arial,Helvetica,sans-serif;color:#111827}button,input,select{font:inherit}.wrap{max-width:1320px;margin:auto;padding:24px}.head{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:20px}h1{margin:0 0 6px;font-size:1.9rem}h2{margin:0 0 10px;font-size:1.2rem}.small,.status{font-size:.85rem;color:var(--muted);line-height:1.5}.card{background:#fff;border:1px solid var(--line);border-radius:8px;padding:18px;margin-bottom:16px}.btn{background:#111;color:#fff;border:0;border-radius:5px;font-weight:700;padding:10px 14px;cursor:pointer}.light{background:#e9edf2;color:#111}.btn:disabled{opacity:.5;cursor:not-allowed}.hidden{display:none!important}.login{max-width:460px;margin:50px auto}.login input{margin-bottom:12px;width:100%}input,select{padding:10px 11px;border:1px solid #b9c3d1;border-radius:5px;background:#fff;color:#111827;min-width:0}label{display:block;font-size:.82rem;font-weight:700;margin-bottom:5px}.tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}.tab{background:#eee;color:#111}.tab[aria-selected=true]{background:#111;color:white}.count{margin-left:5px;font-size:.8rem}.filters{display:grid;grid-template-columns:minmax(180px,2fr) repeat(4,minmax(115px,1fr)) auto;gap:12px;align-items:end}.filters input,.filters select{width:100%}.table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:720px}th,td{text-align:left;padding:12px 11px;border-bottom:1px solid #e4e8ee;vertical-align:top}th{background:#131313;color:#fff;font-size:.82rem}td{font-size:.9rem;line-height:1.45}td .small{display:block;overflow-wrap:anywhere}.name-btn{border:0;background:none;padding:0;color:#111;text-decoration:underline;text-underline-offset:3px;font-weight:700;cursor:pointer;text-align:left}.alert{color:#a0251a;background:#fff1ee;padding:4px 7px;border-radius:5px;font-size:.78rem;font-weight:700;display:inline-block}.health-text{white-space:pre-wrap;overflow-wrap:anywhere;min-width:180px;max-width:440px}.profile-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:14px}.profile-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.profile-grid .card{margin:0}.data-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:0}.data-grid div{min-width:0}.data-grid dt{font-size:.77rem;font-weight:700;color:var(--muted);margin-bottom:3px}.data-grid dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.profile-record{border-top:1px solid var(--line);padding-top:14px;margin-top:14px}.error{color:#a0251a}.empty{color:var(--muted);padding:18px}.status{margin:8px 0}.profile-record h3{font-size:1rem;margin:0 0 12px}.full{grid-column:1/-1}.privacy{font-size:.85rem;color:#667085;margin-top:18px}@media(max-width:860px){.filters{grid-template-columns:repeat(2,minmax(0,1fr))}.filters>div:first-child{grid-column:1/-1}.profile-grid{grid-template-columns:1fr}.wrap{padding:14px}}@media(max-width:480px){.profile-bar,.head{align-items:flex-start}.data-grid{grid-template-columns:1fr}.card{padding:12px}}
+</style></head>
+<body>
+<section id="login" class="wrap login"><form id="loginForm" class="card"><h2>HFF Admin Login</h2><p class="small">Sign in with your HFF administrator account.</p><label for="email">Email</label><input type="email" id="email" autocomplete="username" required><label for="password">Password</label><input type="password" id="password" autocomplete="current-password" required><button class="btn" type="submit">Sign In</button><div class="status" id="loginStatus" role="status"></div></form></section>
+<main id="app" class="wrap hidden">
+<header class="head"><div><h1>Players</h1><div class="small">Player information and health concerns from registration records.</div></div><button id="logout" class="btn light">Sign Out</button></header>
+<div id="status" class="status" role="status" aria-live="polite"></div>
+<section id="directory" class="hidden">
+<div class="tabs" role="tablist" aria-label="Player views"><button id="allTab" class="btn tab" role="tab" aria-selected="true">All Players <span id="allCount" class="count"></span></button><button id="healthTab" class="btn tab" role="tab" aria-selected="false">Health Concerns <span id="healthCount" class="count"></span></button></div>
+<div class="card filters">
+<div><label for="search">Search</label><input id="search" type="search" placeholder="Player or guardian name"></div>
+<div><label for="season">Season</label><select id="season"></select></div>
+<div><label for="program">Program</label><select id="program"></select></div>
+<div><label for="division">Division</label><select id="division"></select></div>
+<div><label for="team">Team</label><select id="team"></select></div>
+<button class="btn light" id="refresh">Refresh</button>
+</div>
+<div class="card"><div id="resultsSummary" class="small" style="margin-bottom:10px"></div><div class="table-wrap"><table><thead><tr id="columns"></tr></thead><tbody id="rows"></tbody></table></div></div>
+</section>
+<section id="profile" class="hidden"><div class="profile-bar"><button class="btn light" id="back">← All players</button></div><div id="profileBody"></div></section>
+<p class="privacy">Confidential: for authorised HFF administrators only. Health notes are guardian-reported; a blank answer does not establish that a player has no health concerns.</p>
+</main></body></html>

@@ -486,7 +486,7 @@
     .interest-open { color:#92400e; font-weight:800; }
   </style>
   <link rel="stylesheet" href="site-theme.css?v=20260913">
-  <script defer src="admin-nav.js?v=20261230"></script>
+  <script defer src="admin-nav.js?v=20270101-groups1"></script>
 </head>
 
 <body>
@@ -1277,7 +1277,7 @@
       tableBody.innerHTML=shown.map(row=>{
         const key=encodeURIComponent(row.registration_key);
         const disabled=!isAuthenticated||rosterSaving;
-        return `<tr><td>${escapeHtml(row.player_name)}</td>
+        return `<tr><td><a href="players-admin.html?order=${encodeURIComponent(row.order_id)}" style="font-weight:700;color:inherit;text-decoration:underline;text-underline-offset:3px">${escapeHtml(row.player_name)}</a></td>
           <td><input class="editable-input" aria-label="Division for ${escapeHtml(row.player_name)}" type="text" value="${escapeHtml(row.division)}"
             ${disabled||row.hasRosterMembership?'disabled':''} onblur="window.saveTextField('${key}', 'division', this)" onkeydown="window.handleTextInputKey(event, '${key}', 'division', this)"></td>
           <td>${escapeHtml(row.experienceText)}</td>
@@ -1332,7 +1332,7 @@
             <input type="checkbox" class="row-select" data-registration-key="${encodeURIComponent(row.registration_key)}" ${!isAuthenticated ? "disabled" : ""} />
           </td>
           <td>${formatDate(row.created_at)}</td>
-          <td>${escapeHtml(row.player_name)}</td>
+          <td><a href="players-admin.html?order=${encodeURIComponent(row.order_id)}" style="font-weight:700;color:inherit;text-decoration:underline;text-underline-offset:3px">${escapeHtml(row.player_name)}</a></td>
           <td>${teamCell(row)}</td>
           <td>
             <input
