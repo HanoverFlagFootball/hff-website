@@ -33,10 +33,10 @@ const lines=v=>[...new Set(String(v).split('\n').map(x=>x.trim()).filter(Boolean
 function correctOptions(k){const out=$('correct-'+k);out.innerHTML=options(lines($('choices-'+k).value),'Choose the correct answer',out.value,x=>x,x=>x)}
 
 function resetPenaltyEditor(){
- penaltyEdit=null;$('penaltyForm').reset();$('penaltyFormHeading').textContent='Add penalty family';$('penaltySave').textContent='Add penalty family';$('penaltyCancel').classList.add('hidden');
+ penaltyEdit=null;$('penaltyForm').reset();$('penaltyFormHeading').textContent='Add penalty family';$('penaltySave').textContent='Add penalty family';$('penaltyCancel').classList.add('hidden');$('penaltyDelete').classList.add('hidden');
 }
 function resetSignalEditor(){
- signalEdit=null;$('signalForm').reset();$('signalFormHeading').textContent='Upload hand signal';$('signalSave').textContent='Upload signal';$('signalCancel').classList.add('hidden');$('signalImage').required=true;$('signalImageLabel').textContent='Signal image';$('signalPreview').replaceChildren();$('signalPreview').classList.add('hidden');
+ signalEdit=null;$('signalForm').reset();$('signalFormHeading').textContent='Upload hand signal';$('signalSave').textContent='Upload signal';$('signalCancel').classList.add('hidden');$('signalDelete').classList.add('hidden');$('signalImage').required=true;$('signalImageLabel').textContent='Signal image';$('signalPreview').replaceChildren();$('signalPreview').classList.add('hidden');
 }
 function resetQuestionEditor(){
  questionEdit=null;$('questionForm').reset();$('qFamily').value='';$('questionFormHeading').textContent='Publish scenario';$('questionFormNote').textContent='Create several different scenarios for each penalty family. Edit published scenarios in place below; completed attempts retain their original answer keys and scores.';$('publish').textContent='Publish scenario';$('questionCancel').classList.add('hidden');$('qDiagram').required=true;$('qDiagramLabel').textContent='Play diagram / image';$('diagramPreview').replaceChildren();$('diagramPreview').classList.add('hidden');initEditors();$('signalOptions').querySelectorAll('input').forEach(el=>el.checked=false);renderSignalCorrect();
@@ -48,12 +48,12 @@ function goToEditor(id){$(id).scrollIntoView({block:'center',behavior:'smooth'})
 function editPenalty(id){
  const p=name(penalties,id);if(!p||p.archived_at||p.ruleset!==bankRule||!authorized||busy)return;
  if((penaltyEdit||$('penaltyName').value.trim())&&!confirm('Discard the current penalty form and open this penalty?'))return;
- resetPenaltyEditor();penaltyEdit={id:p.id,name:p.name};$('penaltyName').value=p.name;$('penaltyFormHeading').textContent='Edit penalty family';$('penaltySave').textContent='Save changes';$('penaltyCancel').classList.remove('hidden');notice('penaltyStatus','Renaming updates this family and its scenario choices; prior attempts keep their original answers.');goToEditor('penaltyName');
+ resetPenaltyEditor();penaltyEdit={id:p.id,name:p.name};$('penaltyName').value=p.name;$('penaltyFormHeading').textContent='Edit penalty family';$('penaltySave').textContent='Save changes';$('penaltyCancel').classList.remove('hidden');$('penaltyDelete').classList.remove('hidden');notice('penaltyStatus','Renaming updates this family and its scenario choices; prior attempts keep their original answers.');goToEditor('penaltyName');
 }
 function editSignal(id){
  const p=name(signals,id);if(!p||p.archived_at||!authorized||busy)return;
  if((signalEdit||$('signalName').value.trim()||$('signalImage').files.length)&&!confirm('Discard the current hand signal form and open this signal?'))return;
- resetSignalEditor();signalEdit={id:p.id,name:p.name,image_path:p.image_path};$('signalName').value=p.name;$('signalFormHeading').textContent='Edit hand signal';$('signalSave').textContent='Save changes';$('signalCancel').classList.remove('hidden');$('signalImage').required=false;$('signalImageLabel').textContent='Replacement image (optional)';$('signalPreview').classList.remove('hidden');$('signalPreview').innerHTML='<img class="signal-thumb" data-media="'+esc(p.image_path)+'" alt="Current signal"> <span class="small">Current image — keep it by leaving the file field empty.</span>';loadImages($('signalPreview'));notice('signalStatus','Replacing this image updates every scenario that uses this signal, in both rulesets.');goToEditor('signalName');
+ resetSignalEditor();signalEdit={id:p.id,name:p.name,image_path:p.image_path};$('signalName').value=p.name;$('signalFormHeading').textContent='Edit hand signal';$('signalSave').textContent='Save changes';$('signalCancel').classList.remove('hidden');$('signalDelete').classList.remove('hidden');$('signalImage').required=false;$('signalImageLabel').textContent='Replacement image (optional)';$('signalPreview').classList.remove('hidden');$('signalPreview').innerHTML='<img class="signal-thumb" data-media="'+esc(p.image_path)+'" alt="Current signal"> <span class="small">Current image — keep it by leaving the file field empty.</span>';loadImages($('signalPreview'));notice('signalStatus','Replacing this image updates every scenario that uses this signal, in both rulesets.');goToEditor('signalName');
 }
 function editQuestion(id){
  const q=name(questions,id);if(!q||penaltyRule(q.penalty_id)!==bankRule||!authorized||busy)return;
@@ -76,33 +76,33 @@ function renderRefs(){
  $('refRows').querySelectorAll('[data-ref]').forEach(b=>b.onclick=async()=>{const r=name(referees,b.dataset.ref,'user_id');if(!r||!authorized||busy)return;if(!confirm((r.active?'Deactivate':'Activate')+' referee access for '+r.display_name+'? Training history is retained.'))return;await action('refStatus',b,()=>rpc('hff_ref_admin_set_active',{p_user_id:r.user_id,p_active:!r.active}),'Referee access updated.')});
 }
 async function deletePenalty(id,button){
- const p=name(penalties,id);if(!p||p.archived_at||p.ruleset!==bankRule||!authorized||busy)return;
+ const edit=penaltyEdit,p=name(penalties,id);if(!edit||edit.id!==id||!p||p.archived_at||p.ruleset!==bankRule||!authorized||busy)return;
  const used=questions.filter(q=>q.active&&q.penalty_id===p.id);
  if(used.length){notice('penaltyStatus','This penalty is the correct answer in '+used.length+' active scenario(s). Edit or retire those scenarios first: '+used.map(q=>q.title).join('; '),true);$('penaltyStatus').scrollIntoView({block:'nearest'});return}
  if(!confirm('Delete "'+p.name+'" from the '+rulesets[p.ruleset]+' library? It will be removed from active wrong-answer choices. Past attempts and scores are preserved.'))return;
  await action('penaltyStatus',button,async()=>{
-   await rpc('hff_ref_admin_delete_penalty',{p_penalty_id:p.id,p_expected_name:p.name});
+   await rpc('hff_ref_admin_delete_penalty',{p_penalty_id:p.id,p_expected_name:edit.name});
    if(penaltyEdit?.id===p.id)resetPenaltyEditor();$('questionDetail').replaceChildren();
  },'Penalty deleted from the library. Historical results retained.');$('penaltyStatus').scrollIntoView({block:'nearest'});
 }
 async function deleteSignal(id,button){
- const s=name(signals,id);if(!s||s.archived_at||!authorized||busy)return;
+ const edit=signalEdit,s=name(signals,id);if(!edit||edit.id!==id||!s||s.archived_at||!authorized||busy)return;
  const used=questions.filter(q=>q.active&&q.answer_key?.signal===s.id);
  if(used.length){notice('signalStatus','This signal is the correct answer in '+used.length+' active scenario(s). Edit or retire them first: '+used.map(q=>q.title+' ('+rulesets[penaltyRule(q.penalty_id)]+')').join('; '),true);$('signalStatus').scrollIntoView({block:'nearest'});return}
  if(!confirm('Delete "'+s.name+'" from the shared hand signal library? It will be removed from active wrong-answer choices in both rulesets. Past attempts and artwork are preserved.'))return;
  await action('signalStatus',button,async()=>{
-   await rpc('hff_ref_admin_delete_signal',{p_signal_id:s.id,p_expected_name:s.name,p_expected_image_path:s.image_path});
+   await rpc('hff_ref_admin_delete_signal',{p_signal_id:s.id,p_expected_name:edit.name,p_expected_image_path:edit.image_path});
    if(signalEdit?.id===s.id)resetSignalEditor();$('questionDetail').replaceChildren();
  },'Hand signal deleted from the library. Historical results retained.');$('signalStatus').scrollIntoView({block:'nearest'});
 }
+$('penaltyDelete').onclick=()=>{if(penaltyEdit)deletePenalty(penaltyEdit.id,$('penaltyDelete'))};
+$('signalDelete').onclick=()=>{if(signalEdit)deleteSignal(signalEdit.id,$('signalDelete'))};
 function renderBank(){
  const families=bankFamilies(),availableSignals=bankSignals(),bankQuestions=questions.filter(q=>penaltyRule(q.penalty_id)===bankRule);
- $('penaltyList').innerHTML=families.length?'<div style="margin-top:12px">'+families.map(p=>'<div class="row" style="justify-content:space-between;border-bottom:1px solid #e1e4eb;padding:7px 0"><span><b>'+esc(p.name)+'</b> · '+questions.filter(q=>q.penalty_id===p.id&&q.active).length+' active scenarios</span><span class="row"><button type="button" class="light" data-edit-penalty="'+esc(p.id)+'">Edit</button><button type="button" class="danger" data-delete-penalty="'+esc(p.id)+'">Delete</button></span></div>').join('')+'</div>':'No penalty families yet.';
+ $('penaltyList').innerHTML=families.length?'<div style="margin-top:12px">'+families.map(p=>'<div class="penalty-entry"><span class="penalty-label"><b>'+esc(p.name)+'</b> · '+questions.filter(q=>q.penalty_id===p.id&&q.active).length+' active scenarios</span><button type="button" class="light" data-edit-penalty="'+esc(p.id)+'">Edit</button></div>').join('')+'</div>':'No penalty families yet.';
  $('penaltyList').querySelectorAll('[data-edit-penalty]').forEach(b=>b.onclick=()=>editPenalty(b.dataset.editPenalty));
- $('penaltyList').querySelectorAll('[data-delete-penalty]').forEach(b=>b.onclick=()=>deletePenalty(b.dataset.deletePenalty,b));
- $('signalList').innerHTML=availableSignals.length?availableSignals.map(s=>'<div class="signal-card" style="flex-wrap:wrap"><img class="signal-thumb" data-media="'+esc(s.image_path)+'" alt=""><span style="overflow-wrap:anywhere;flex:1">'+esc(s.name)+'</span><div class="row"><button type="button" class="light" data-edit-signal="'+esc(s.id)+'">Edit</button><button type="button" class="danger" data-delete-signal="'+esc(s.id)+'">Delete</button></div></div>').join(''):'No hand signals uploaded yet.';
+ $('signalList').innerHTML=availableSignals.length?availableSignals.map(s=>'<div class="signal-card"><img class="signal-thumb" data-media="'+esc(s.image_path)+'" alt=""><span class="signal-name">'+esc(s.name)+'</span><button type="button" class="light" data-edit-signal="'+esc(s.id)+'">Edit</button></div>').join(''):'No hand signals uploaded yet.';
  $('signalList').querySelectorAll('[data-edit-signal]').forEach(b=>b.onclick=()=>editSignal(b.dataset.editSignal));
- $('signalList').querySelectorAll('[data-delete-signal]').forEach(b=>b.onclick=()=>deleteSignal(b.dataset.deleteSignal,b));
  const oldFamily=$('qFamily').value;$('qFamily').innerHTML=options(families,'Choose penalty',oldFamily,p=>p.id,p=>p.name);
  const previous=new Set([...$('signalOptions').querySelectorAll('input:checked')].map(el=>el.value));
  $('signalOptions').innerHTML=[{id:'no_signal',name:'No signal',image_path:''},...availableSignals].map(s=>'<label class="signal-card"><input type="checkbox" name="signalChoice" value="'+esc(s.id)+'" '+(previous.has(s.id)?'checked':'')+'>'+(s.image_path?'<img class="signal-thumb" data-media="'+esc(s.image_path)+'" alt="">':'')+esc(s.name)+'</label>').join('');
