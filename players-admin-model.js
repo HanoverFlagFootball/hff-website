@@ -16,7 +16,7 @@
     const group=new Map(),byOrder=new Map(),byPlayer=new Map();
     function ensure(pid,season,key,person){
       const id=pid?'player:'+pid+':'+(season??'unknown'):key;
-      if(!group.has(id)){const p=playerMap.get(pid)||{};group.set(id,{id,playerId:pid||null,season,name:name(p.first_name,p.last_name)||person.name||'Unnamed player',dob:str(p.birth_date)||person.dob||'',orders:[],applications:[],teams:[],guardians:guardians.filter(g=>g.player_id===pid),programs:[],divisions:[]})}
+      if(!group.has(id)){const profile=playerMap.get(pid)||null,p=profile||{};group.set(id,{id,playerId:pid||null,profile:profile?{...profile}:null,season,name:name(p.first_name,p.last_name)||person.name||'Unnamed player',dob:str(p.birth_date)||person.dob||'',orders:[],applications:[],teams:[],guardians:guardians.filter(g=>g.player_id===pid),programs:[],divisions:[]})}
       return group.get(id);
     }
     function addOnce(arr,v){if(v&&!arr.includes(v))arr.push(v)}
@@ -63,5 +63,30 @@
     const [y,m,d]=dob.split('-').map(Number);const check=new Date(y,m-1,d);if(check.getFullYear()!==y||check.getMonth()!==m-1||check.getDate()!==d)return '';
     const v=now.getFullYear()-y-(now.getMonth()+1<m||(now.getMonth()+1===m&&now.getDate()<d)?1:0);return v>=0&&v<120?v:'';
   }
-  return {compose,age,notePresent,year};
+  function applyPlayerDetails(result,updated){
+    if(!updated||!updated.id||!str(updated.first_name))throw Error('No saved player record was returned.');
+    const entries=result.byPlayer.get(updated.id)||[];
+    if(!entries.length)throw Error('Player record was not found.');
+    for(const entry of entries){
+      entry.profile={id:updated.id,first_name:updated.first_name,last_name:updated.last_name??null,birth_date:updated.birth_date??null};
+      entry.name=name(updated.first_name,updated.last_name);
+      entry.dob=str(updated.birth_date)||entry.orders.find(o=>o.dob)?.dob||'';
+    }
+    result.entries.sort((a,b)=>a.name.localeCompare(b.name)||Number(b.season||0)-Number(a.season||0));
+    return entries;
+  }
+  function validateDetails(first,last,dob,originalDob,now=new Date()){
+    first=str(first);last=str(last);dob=str(dob);
+    if(!first||first.length>150||last.length>150||/[\x00-\x1f\x7f]/.test(first+last))throw Error('Enter a valid first name and last name (maximum 150 characters each).');
+    const max=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
+    if(!dob&&originalDob)throw Error('Enter a birthdate; an existing birthdate cannot be cleared.');
+    if(dob){
+      const match=/^(\d{4})-(\d{2})-(\d{2})$/.exec(dob);
+      if(!match||dob<'1900-01-01'||dob>max)throw Error('Enter a valid date of birth.');
+      const [,y,m,d]=match.map(Number),check=new Date(y,m-1,d);
+      if(check.getFullYear()!==y||check.getMonth()!==m-1||check.getDate()!==d)throw Error('Enter a valid date of birth.');
+    }
+    return {first_name:first,last_name:last||null,birth_date:dob||null};
+  }
+  return {compose,age,notePresent,year,applyPlayerDetails,validateDetails};
 });

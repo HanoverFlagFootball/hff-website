@@ -988,6 +988,7 @@
       }
 
       let linkedByOrder, teamsById, membershipsByPlayer, ratingByOrder = new Map();
+      const playersById = new Map();
       try {
         const [links, teams, evaluations] = await Promise.all([
           readAll('hff_house_league_registrations', 'order_id,player_id,season'),
@@ -1001,8 +1002,13 @@
         const ids = [...new Set(links.map(l => l.player_id))];
         const memberships = [];
         for (let i = 0; i < ids.length; i += 50) {
-          memberships.push(...await readAll('hff_team_players', 'id,player_id,team_id,active',
-            q => q.in('player_id', ids.slice(i, i + 50)).eq('active', true)));
+          const batch = ids.slice(i, i + 50);
+          const [batchMemberships, batchPlayers] = await Promise.all([
+            readAll('hff_team_players', 'id,player_id,team_id,active', q => q.in('player_id', batch).eq('active', true)),
+            readAll('hff_players', 'id,first_name,last_name', q => q.in('id', batch))
+          ]);
+          memberships.push(...batchMemberships);
+          batchPlayers.forEach(p => playersById.set(p.id,p));
         }
         membershipsByPlayer = new Map();
         for (const membership of memberships) {
@@ -1029,8 +1035,10 @@
 
         const firstName = player.firstName || "";
         const lastName = player.lastName || "";
-        const fullName = `${firstName} ${lastName}`.trim() || item.stripe_customer_email || "Unknown";
+        const originalName = `${firstName} ${lastName}`.trim() || item.stripe_customer_email || "Unknown";
         const link = linkedByOrder.get(item.id);
+        const canonical = link ? playersById.get(link.player_id) : null;
+        const fullName = canonical ? [canonical.first_name,canonical.last_name].filter(Boolean).join(' ').trim() || originalName : originalName;
         const playerTeams = link ? (membershipsByPlayer.get(link.player_id) || [])
           .map(m => teamsById.get(m.team_id)).filter(t => t &&
             Number(t.season) === Number(link.season) && normalizeName(t.program) === 'house') : [];
@@ -1050,6 +1058,7 @@
           order_id: item.id,
           created_at: item.created_at || "",
           player_name: fullName,
+          original_player_name: originalName,
           paid: item.status === 'paid' && item.order_type === 'registration',
           experience,
           experienceText: ({'first-time':'First time','some':'Some experience','experienced':'Experienced'})[experience] || (rawExperience || 'Not provided'),
@@ -1161,6 +1170,7 @@
       let filtered = scopedRows().filter(row => {
         const matchesSearch =
           row.player_name.toLowerCase().includes(search) ||
+          row.original_player_name.toLowerCase().includes(search) ||
           row.team_name.toLowerCase().includes(search) ||
           row.division.toLowerCase().includes(search) ||
           row.jersey_size.toLowerCase().includes(search);
@@ -1261,7 +1271,7 @@
       const shown = pool.filter(r => (!builderExperience.value || r.experience===builderExperience.value)
         && (!builderInterest.value || r.interest===builderInterest.value)
         && (!builderAssignment.value || (builderAssignment.value==='assigned' ? !!r.rosterTeamId : !r.rosterTeamId))
-        && (!search || [r.player_name,r.guardianName,r.guardianEmail,r.guardianPhone,r.team_name,r.division,r.buddy].some(v=>normalizeName(v).includes(search))));
+        && (!search || [r.player_name,r.original_player_name,r.guardianName,r.guardianEmail,r.guardianPhone,r.team_name,r.division,r.buddy].some(v=>normalizeName(v).includes(search))));
       shown.sort((a,b)=>{
         const av=a[sortKey],bv=b[sortKey];
         if(av==null&&bv!=null)return 1;if(bv==null&&av!=null)return -1;

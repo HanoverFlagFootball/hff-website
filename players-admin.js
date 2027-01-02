@@ -13,7 +13,7 @@
   const date=v=>v?String(v).slice(0,10):'';
   const amount=(n,currency)=>{if(n==null)return '';try{return new Intl.NumberFormat('en-CA',{style:'currency',currency:String(currency||'cad').toUpperCase()}).format(Number(n)/100)}catch{return ''}};
   function clear(){
-    result=null;authorized=false;userId=null;$('rows').replaceChildren();$('profileBody').replaceChildren();$('directory').classList.add('hidden');$('profile').classList.add('hidden');$('app').classList.add('hidden');$('status').textContent='';
+    result=null;authorized=false;userId=null;$('back').disabled=false;$('rows').replaceChildren();$('profileBody').replaceChildren();$('directory').classList.add('hidden');$('profile').classList.add('hidden');$('app').classList.add('hidden');$('status').textContent='';
   }
   function notice(text,error=false){$('status').textContent=text;$('status').classList.toggle('error',error)}
   async function readAll(table,columns,key='id',filter=q=>q){
@@ -66,7 +66,7 @@
   }
   function filtered(){
     const q=norm($('search').value),p=$('program').value,d=$('division').value,t=$('team').value;
-    return scoped().filter(e=>(!p||e.programs.includes(p))&&(!d||(d==='__none'?!divisions(e).length:divisions(e).includes(d)))&&(!t||(t==='__none'?!teamNames(e).length:teamNames(e).includes(t)))&&(!q||norm([e.name,...contacts(e)].join(' ')).includes(q)));
+    return scoped().filter(e=>(!p||e.programs.includes(p))&&(!d||(d==='__none'?!divisions(e).length:divisions(e).includes(d)))&&(!t||(t==='__none'?!teamNames(e).length:teamNames(e).includes(t)))&&(!q||norm([e.name,...e.orders.map(o=>o.name),...contacts(e)].join(' ')).includes(q)));
   }
   function render(){
     if(!authorized||!result)return;
@@ -91,16 +91,67 @@
     const related=e.playerId?(result.byPlayer.get(e.playerId)||[e]):[e];
     const regs=related.flatMap(x=>x.orders.map(o=>({...o,season:x.season}))).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
     const focus=e.orders.find(o=>o.id===orderId)||e.activeOrders[0]||e.orders[0],app=e.applications[0];
-    const current=focus||app||{};const dob=current.dob||e.dob;
+    const current=focus||app||{};const dob=e.profile?.birth_date||e.dob||current.dob;
     const header='<div class="card"><h2 style="font-size:1.55rem">'+esc(e.name)+'</h2><div class="small">'+esc(status(e)+' · '+(e.season||'Season not recorded')+' · '+(e.programs.join(', ')||'Program not recorded'))+'</div></div>';
-    const person=card('Personal information',fields([['Registration date of birth',dob],['Age today',model.age(dob)],['Player profile date of birth',e.dob],['Season',e.season],['Division',divisions(e).join(', ')],['Assigned team',teamNames(e).join(', ')||'Unassigned']]));
+    const person=card('Personal information',fields([['Date of birth',dob],['Age today',model.age(dob)],['Name at registration',current.name],['Birthdate at registration',current.dob],['Season',e.season],['Division',divisions(e).join(', ')],['Assigned team',teamNames(e).join(', ')||'Unassigned']])+playerEditor(e));
     const guardian=card('Guardian / contact',fields([['Name',current.guardian],['Email',current.email],['Phone',current.phone],['Hometown',current.town]])+(e.guardians.length?'<div class="profile-record"><h3>Linked guardians</h3>'+e.guardians.map(g=>'<div class="small">'+esc([g.guardian_name,g.guardian_email,g.relationship_label].filter(Boolean).join(' · '))+'</div>').join('')+'</div>':''));
     const notes=[...e.orders,...e.applications].filter(o=>model.notePresent(o.health));
     const health=card('Health concerns',notes.length?notes.map(o=>'<div class="profile-record"><span class="small">'+esc([o.date?date(o.date):'Rep tryout',o.status==='refunded'?'Refunded':null].filter(Boolean).join(' · '))+'</span><p class="health-text">'+esc(o.health)+'</p></div>').join(''):'<p class="small">No health concern recorded for this record.</p>');
     const football=card('Football information',fields([['Experience',current.experience],['Evaluation /10',current.rating],['Coaching interest',current.coaching],['Buddy request',current.buddy],['Jersey size',current.size],['Jersey number',e.teams.map(t=>t.jersey).filter(Boolean).join(', ')]]));
-    const history=card('Registration history',regs.length?regs.map(o=>'<div class="profile-record"><h3>'+esc((o.season||'Unknown season')+' · '+o.program+(o.no?' · Order '+o.no:''))+'</h3>'+fields([['Registered',date(o.date)],['Payment status',o.status],['Amount',amount(o.amount,o.currency)],['Division',o.division],['Birthdate at registration',o.dob],['Jersey size',o.size]])+'</div>').join(''):'<p class="small">No paid registration order linked to this player record.</p>');
+    const history=card('Registration history',regs.length?regs.map(o=>'<div class="profile-record"><h3>'+esc((o.season||'Unknown season')+' · '+o.program+(o.no?' · Order '+o.no:''))+'</h3>'+fields([['Registered',date(o.date)],['Payment status',o.status],['Amount',amount(o.amount,o.currency)],['Division',o.division],['Name at registration',o.name],['Birthdate at registration',o.dob],['Jersey size',o.size]])+'</div>').join(''):'<p class="small">No paid registration order linked to this player record.</p>');
     $('profileBody').innerHTML=header+'<div class="profile-grid">'+person+guardian+health+football+'<div class="full">'+history+'</div></div>';
     $('directory').classList.add('hidden');$('profile').classList.remove('hidden');window.scrollTo(0,0);
+    bindPlayerEditor(e,orderId);
+  }
+  function playerEditor(e){
+    if(!e.profile)return '<p class="small edit-notice">This registration or application has no linked player profile. Link it to the correct player record before editing; the original registration is read-only.</p>';
+    const p=e.profile,today=new Date(),max=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
+    return '<button type="button" id="editPlayerBtn" class="btn light edit-trigger" aria-expanded="false" aria-controls="playerEditForm">Edit Player Details</button>'+
+      '<form id="playerEditForm" class="edit-form hidden"><div class="data-grid">'+
+      '<div><label for="editFirst">First name</label><input id="editFirst" type="text" maxlength="150" required value="'+esc(p.first_name)+'"></div>'+
+      '<div><label for="editLast">Last name</label><input id="editLast" type="text" maxlength="150" value="'+esc(p.last_name)+'"></div>'+
+      '<div><label for="editDob">Date of birth</label><input id="editDob" type="date" min="1900-01-01" max="'+max+'" '+(p.birth_date?'required ':'')+'value="'+esc(p.birth_date)+'"></div></div>'+
+      '<p class="small edit-notice">Changes apply to this player across all seasons. The original registration, division, team and payment remain unchanged.</p>'+
+      '<div class="edit-actions"><button type="submit" class="btn" id="savePlayerBtn">Save Changes</button><button type="button" class="btn light" id="cancelPlayerBtn">Cancel</button></div><div id="playerEditStatus" class="status" role="status"></div></form>';
+  }
+  function bindPlayerEditor(e,orderId){
+    if(!e.profile)return;
+    const edit=$('editPlayerBtn'),form=$('playerEditForm'),cancel=$('cancelPlayerBtn'),save=$('savePlayerBtn'),message=$('playerEditStatus');
+    const setOpen=open=>{
+      form.classList.toggle('hidden',!open);edit.setAttribute('aria-expanded',String(open));
+      if(open)$('editFirst').focus();
+    };
+    edit.onclick=()=>setOpen(form.classList.contains('hidden'));
+    cancel.onclick=()=>{form.reset();message.textContent='';setOpen(false);edit.focus()};
+    form.onsubmit=async event=>{
+      event.preventDefault();if(!authorized||save.disabled||!result)return;
+      const previous=e.profile,token=generation,loaded=result;
+      let details;
+      try{details=model.validateDetails($('editFirst').value,$('editLast').value,$('editDob').value,previous.birth_date)}catch(err){message.textContent=err.message;message.classList.add('error');return}
+      if(details.first_name===previous.first_name&&details.last_name===(previous.last_name??null)&&details.birth_date===(previous.birth_date??null)){message.classList.remove('error');message.textContent='No changes to save.';return}
+      if(details.birth_date!==(previous.birth_date??null)&&!confirm('Change this player’s date of birth? Their current division, team assignment and registration fee will not change automatically.'))return;
+      message.classList.remove('error');message.textContent='Saving player details…';
+      const inputs=[...form.querySelectorAll('input,button'),edit,$('back')];
+      inputs.forEach(el=>el.disabled=true);
+      try{
+        const {data,error}=await sb.rpc('hff_admin_update_player_details',{
+          p_player_id:e.playerId,p_first_name:details.first_name,p_last_name:details.last_name,p_birth_date:details.birth_date,
+          p_expected_first_name:previous.first_name,p_expected_last_name:previous.last_name??null,p_expected_birth_date:previous.birth_date??null
+        });
+        if(token!==generation||!authorized||loaded!==result)return;
+        if(error)throw error;
+        const updated=Array.isArray(data)?data[0]:data;
+        if(!updated||updated.id!==e.playerId||!updated.first_name)throw Error('The database did not return the saved player record. Refresh to check its current details.');
+        model.applyPlayerDetails(result,updated);
+        notice('Player details saved. The original registration and payment are unchanged.');
+        openRecord(e.id,orderId);
+      }catch(err){
+        if(token!==generation||!authorized||loaded!==result)return;
+        message.textContent='Could not save: '+(err.message||'Please try again.');message.classList.add('error');
+      }finally{
+        if(token===generation&&authorized&&loaded===result)inputs.forEach(el=>el.disabled=false);
+      }
+    };
   }
   function openInitial(){
     if(params.get('order')){
