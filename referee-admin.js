@@ -6,9 +6,10 @@ let penaltyEdit=null,signalEdit=null,questionEdit=null;
 const defaultOptions={action:['Blow whistle — stop play','Throw flag — play continues','No foul / play continues'],yards:['0 yards','5 yards','10 yards','15 yards','Half the distance'],spot:['Previous spot','Spot of foul','End of run','Succeeding spot','No enforcement'],down:['1st Down','2nd Down','3rd Down','4th Down','Change of Possession'],decision:['Proceed with enforcement','Confirm acceptance or declination','No option applicable']};
 const name=(rows,id,key='id')=>rows.find(r=>r[key]===id);
 const refName=id=>name(referees,id,'user_id')?.display_name||'Unknown referee';
-const penName=id=>name(penalties,id)?.name||'Unknown penalty';
+const penName=id=>{const p=name(penalties,id);return p?p.name+(p.archived_at?' (deleted)':''):'Unknown penalty'};
 const penaltyRule=id=>name(penalties,id)?.ruleset||'nfl_flag';
-const bankFamilies=()=>penalties.filter(p=>p.ruleset===bankRule);
+const bankFamilies=()=>penalties.filter(p=>p.ruleset===bankRule&&!p.archived_at);
+const bankSignals=()=>signals.filter(s=>!s.archived_at);
 const questionName=id=>name(questions,id)?.title||'Unknown scenario';
 const signalName=id=>id==='no_signal'?'No signal':name(signals,id)?.name||'Signal';
 const attemptTitle=a=>a.scenario_title||questionName(a.question_id);
@@ -45,17 +46,18 @@ function questionDraft(){
 }
 function goToEditor(id){$(id).scrollIntoView({block:'center',behavior:'smooth'});$(id).focus({preventScroll:true})}
 function editPenalty(id){
- const p=name(penalties,id);if(!p||p.ruleset!==bankRule||!authorized||busy)return;
+ const p=name(penalties,id);if(!p||p.archived_at||p.ruleset!==bankRule||!authorized||busy)return;
  if((penaltyEdit||$('penaltyName').value.trim())&&!confirm('Discard the current penalty form and open this penalty?'))return;
  resetPenaltyEditor();penaltyEdit={id:p.id,name:p.name};$('penaltyName').value=p.name;$('penaltyFormHeading').textContent='Edit penalty family';$('penaltySave').textContent='Save changes';$('penaltyCancel').classList.remove('hidden');notice('penaltyStatus','Renaming updates this family and its scenario choices; prior attempts keep their original answers.');goToEditor('penaltyName');
 }
 function editSignal(id){
- const p=name(signals,id);if(!p||!authorized||busy)return;
+ const p=name(signals,id);if(!p||p.archived_at||!authorized||busy)return;
  if((signalEdit||$('signalName').value.trim()||$('signalImage').files.length)&&!confirm('Discard the current hand signal form and open this signal?'))return;
  resetSignalEditor();signalEdit={id:p.id,name:p.name,image_path:p.image_path};$('signalName').value=p.name;$('signalFormHeading').textContent='Edit hand signal';$('signalSave').textContent='Save changes';$('signalCancel').classList.remove('hidden');$('signalImage').required=false;$('signalImageLabel').textContent='Replacement image (optional)';$('signalPreview').classList.remove('hidden');$('signalPreview').innerHTML='<img class="signal-thumb" data-media="'+esc(p.image_path)+'" alt="Current signal"> <span class="small">Current image — keep it by leaving the file field empty.</span>';loadImages($('signalPreview'));notice('signalStatus','Replacing this image updates every scenario that uses this signal, in both rulesets.');goToEditor('signalName');
 }
 function editQuestion(id){
  const q=name(questions,id);if(!q||penaltyRule(q.penalty_id)!==bankRule||!authorized||busy)return;
+ if(name(penalties,q.penalty_id)?.archived_at){notice('questionStatus','This retired scenario belongs to a deleted penalty family; its historical details are read-only.',true);return;}
  if(questionDraft()&&!confirm('Discard the current scenario form and open this scenario?'))return;
  resetQuestionEditor();questionEdit={id:q.id,revision:q.revision,diagram_path:q.diagram_path};
  $('questionFormHeading').textContent='Edit scenario';$('questionFormNote').textContent='Editing revision '+q.revision+'. Save to keep the same scenario ID and '+(q.active?'active':'retired')+' status. Previous attempts and scores are preserved.';if(!q.answer_key?.decision)$('questionFormNote').textContent+=' This legacy scenario needs a penalty-decision answer before saving.';
@@ -73,18 +75,40 @@ function renderRefs(){
  $('refRows').innerHTML=referees.length?referees.map(r=>'<tr><td><b>'+esc(r.display_name)+'</b></td><td>'+esc(r.email)+'</td><td><span class="badge '+(r.active?'ok':'no')+'">'+(r.active?'Active':'Inactive')+'</span></td><td><button class="light" type="button" data-ref="'+esc(r.user_id)+'">'+(r.active?'Deactivate':'Activate')+'</button></td></tr>').join(''):empty(4,'No referees assigned yet.');
  $('refRows').querySelectorAll('[data-ref]').forEach(b=>b.onclick=async()=>{const r=name(referees,b.dataset.ref,'user_id');if(!r||!authorized||busy)return;if(!confirm((r.active?'Deactivate':'Activate')+' referee access for '+r.display_name+'? Training history is retained.'))return;await action('refStatus',b,()=>rpc('hff_ref_admin_set_active',{p_user_id:r.user_id,p_active:!r.active}),'Referee access updated.')});
 }
+async function deletePenalty(id,button){
+ const p=name(penalties,id);if(!p||p.archived_at||p.ruleset!==bankRule||!authorized||busy)return;
+ const used=questions.filter(q=>q.active&&q.penalty_id===p.id);
+ if(used.length){notice('penaltyStatus','This penalty is the correct answer in '+used.length+' active scenario(s). Edit or retire those scenarios first: '+used.map(q=>q.title).join('; '),true);$('penaltyStatus').scrollIntoView({block:'nearest'});return}
+ if(!confirm('Delete "'+p.name+'" from the '+rulesets[p.ruleset]+' library? It will be removed from active wrong-answer choices. Past attempts and scores are preserved.'))return;
+ await action('penaltyStatus',button,async()=>{
+   await rpc('hff_ref_admin_delete_penalty',{p_penalty_id:p.id,p_expected_name:p.name});
+   if(penaltyEdit?.id===p.id)resetPenaltyEditor();$('questionDetail').replaceChildren();
+ },'Penalty deleted from the library. Historical results retained.');$('penaltyStatus').scrollIntoView({block:'nearest'});
+}
+async function deleteSignal(id,button){
+ const s=name(signals,id);if(!s||s.archived_at||!authorized||busy)return;
+ const used=questions.filter(q=>q.active&&q.answer_key?.signal===s.id);
+ if(used.length){notice('signalStatus','This signal is the correct answer in '+used.length+' active scenario(s). Edit or retire them first: '+used.map(q=>q.title+' ('+rulesets[penaltyRule(q.penalty_id)]+')').join('; '),true);$('signalStatus').scrollIntoView({block:'nearest'});return}
+ if(!confirm('Delete "'+s.name+'" from the shared hand signal library? It will be removed from active wrong-answer choices in both rulesets. Past attempts and artwork are preserved.'))return;
+ await action('signalStatus',button,async()=>{
+   await rpc('hff_ref_admin_delete_signal',{p_signal_id:s.id,p_expected_name:s.name,p_expected_image_path:s.image_path});
+   if(signalEdit?.id===s.id)resetSignalEditor();$('questionDetail').replaceChildren();
+ },'Hand signal deleted from the library. Historical results retained.');$('signalStatus').scrollIntoView({block:'nearest'});
+}
 function renderBank(){
- const families=bankFamilies(),bankQuestions=questions.filter(q=>penaltyRule(q.penalty_id)===bankRule);
- $('penaltyList').innerHTML=families.length?'<div style="margin-top:12px">'+families.map(p=>'<div class="row" style="justify-content:space-between;border-bottom:1px solid #e1e4eb;padding:7px 0"><span><b>'+esc(p.name)+'</b> · '+questions.filter(q=>q.penalty_id===p.id&&q.active).length+' active scenarios</span><button type="button" class="light" data-edit-penalty="'+esc(p.id)+'">Edit</button></div>').join('')+'</div>':'No penalty families yet.';
+ const families=bankFamilies(),availableSignals=bankSignals(),bankQuestions=questions.filter(q=>penaltyRule(q.penalty_id)===bankRule);
+ $('penaltyList').innerHTML=families.length?'<div style="margin-top:12px">'+families.map(p=>'<div class="row" style="justify-content:space-between;border-bottom:1px solid #e1e4eb;padding:7px 0"><span><b>'+esc(p.name)+'</b> · '+questions.filter(q=>q.penalty_id===p.id&&q.active).length+' active scenarios</span><span class="row"><button type="button" class="light" data-edit-penalty="'+esc(p.id)+'">Edit</button><button type="button" class="danger" data-delete-penalty="'+esc(p.id)+'">Delete</button></span></div>').join('')+'</div>':'No penalty families yet.';
  $('penaltyList').querySelectorAll('[data-edit-penalty]').forEach(b=>b.onclick=()=>editPenalty(b.dataset.editPenalty));
- $('signalList').innerHTML=signals.length?signals.map(s=>'<div class="signal-card" style="flex-wrap:wrap"><img class="signal-thumb" data-media="'+esc(s.image_path)+'" alt=""><span style="overflow-wrap:anywhere;flex:1">'+esc(s.name)+'</span><button type="button" class="light" data-edit-signal="'+esc(s.id)+'">Edit</button></div>').join(''):'No hand signals uploaded yet.';
+ $('penaltyList').querySelectorAll('[data-delete-penalty]').forEach(b=>b.onclick=()=>deletePenalty(b.dataset.deletePenalty,b));
+ $('signalList').innerHTML=availableSignals.length?availableSignals.map(s=>'<div class="signal-card" style="flex-wrap:wrap"><img class="signal-thumb" data-media="'+esc(s.image_path)+'" alt=""><span style="overflow-wrap:anywhere;flex:1">'+esc(s.name)+'</span><div class="row"><button type="button" class="light" data-edit-signal="'+esc(s.id)+'">Edit</button><button type="button" class="danger" data-delete-signal="'+esc(s.id)+'">Delete</button></div></div>').join(''):'No hand signals uploaded yet.';
  $('signalList').querySelectorAll('[data-edit-signal]').forEach(b=>b.onclick=()=>editSignal(b.dataset.editSignal));
+ $('signalList').querySelectorAll('[data-delete-signal]').forEach(b=>b.onclick=()=>deleteSignal(b.dataset.deleteSignal,b));
  const oldFamily=$('qFamily').value;$('qFamily').innerHTML=options(families,'Choose penalty',oldFamily,p=>p.id,p=>p.name);
  const previous=new Set([...$('signalOptions').querySelectorAll('input:checked')].map(el=>el.value));
- $('signalOptions').innerHTML=[{id:'no_signal',name:'No signal',image_path:''},...signals].map(s=>'<label class="signal-card"><input type="checkbox" name="signalChoice" value="'+esc(s.id)+'" '+(previous.has(s.id)?'checked':'')+'>'+(s.image_path?'<img class="signal-thumb" data-media="'+esc(s.image_path)+'" alt="">':'')+esc(s.name)+'</label>').join('');
+ $('signalOptions').innerHTML=[{id:'no_signal',name:'No signal',image_path:''},...availableSignals].map(s=>'<label class="signal-card"><input type="checkbox" name="signalChoice" value="'+esc(s.id)+'" '+(previous.has(s.id)?'checked':'')+'>'+(s.image_path?'<img class="signal-thumb" data-media="'+esc(s.image_path)+'" alt="">':'')+esc(s.name)+'</label>').join('');
  $('signalOptions').querySelectorAll('input').forEach(el=>el.onchange=renderSignalCorrect);renderSignalCorrect();
- $('bankSummary').textContent=bankQuestions.filter(q=>q.active).length+' active scenarios · '+families.length+' penalty families · '+signals.length+' uploaded signals. Aim for several different scenarios per penalty.';
- $('questionRows').innerHTML=bankQuestions.length?bankQuestions.map(q=>'<tr><td>'+esc(penName(q.penalty_id))+'</td><td><button type="button" class="link-btn" data-question="'+esc(q.id)+'">'+esc(q.title)+'</button></td><td><span class="badge '+(q.active?'ok':'no')+'">'+(q.active?'Active':'Retired')+'</span></td><td>'+'<div class="row"><button type="button" class="light" data-edit-question="'+esc(q.id)+'">Edit</button>'+(q.active?'<button type="button" class="light" data-retire="'+esc(q.id)+'">Retire</button>':'')+'</div>'+'</td></tr>').join(''):empty(4,'No scenarios published yet.');
+ $('bankSummary').textContent=bankQuestions.filter(q=>q.active).length+' active scenarios · '+families.length+' penalty families · '+availableSignals.length+' uploaded signals. Aim for several different scenarios per penalty.';
+ $('questionRows').innerHTML=bankQuestions.length?bankQuestions.map(q=>'<tr><td>'+esc(penName(q.penalty_id))+'</td><td><button type="button" class="link-btn" data-question="'+esc(q.id)+'">'+esc(q.title)+'</button></td><td><span class="badge '+(q.active?'ok':'no')+'">'+(q.active?'Active':'Retired')+'</span></td><td>'+'<div class="row">'+(name(penalties,q.penalty_id)?.archived_at?'<span class="small">Deleted penalty family</span>':'<button type="button" class="light" data-edit-question="'+esc(q.id)+'">Edit</button>')+(q.active?'<button type="button" class="light" data-retire="'+esc(q.id)+'">Retire</button>':'')+'</div>'+'</td></tr>').join(''):empty(4,'No scenarios published yet.');
  $('questionRows').querySelectorAll('[data-question]').forEach(b=>b.onclick=()=>showQuestion(b.dataset.question));
  $('questionRows').querySelectorAll('[data-edit-question]').forEach(b=>b.onclick=()=>editQuestion(b.dataset.editQuestion));
  $('questionRows').querySelectorAll('[data-retire]').forEach(b=>b.onclick=async()=>{if(!authorized||busy||!confirm('Retire this scenario? Its past attempt history is preserved.'))return;await action('questionStatus',b,()=>rpc('hff_ref_admin_retire_question',{p_question_id:b.dataset.retire}),'Scenario retired.')});
@@ -94,8 +118,8 @@ function renderSignalCorrect(){const current=$('correctSignal').value,ids=[...$(
 function answerLabel(k,v){return k==='signal'?signalName(v):v}
 function showQuestion(id){
  const q=name(questions,id);if(!q)return;
- $('questionDetail').innerHTML='<div class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h3>'+esc(q.title)+'</h3><div class="row"><button id="editQuestionDetail" type="button" class="light">Edit</button><button id="closeQuestion" type="button" class="light">Close</button></div></div><img class="diagram" data-media="'+esc(q.diagram_path)+'" alt="Play diagram"><div class="prompt">'+esc(q.prompt)+'</div><h3>Answer key</h3>'+topicsFor(q.answer_key).map(([k,l])=>'<p><b>'+esc(l)+':</b> '+esc(answerLabel(k,q.answer_key[k]))+'</p>').join('')+(!q.answer_key.decision?'<p class="small">Legacy scenario: penalty decision is not assessed. Edit this scenario to add the seventh topic.</p>':'')+'<div class="answer-feedback">'+esc(q.explanation)+'</div>'+(q.announcement?'<p><b>Announcement:</b> '+esc(q.announcement)+'</p>':'')+'</div>';
- $('editQuestionDetail').onclick=()=>editQuestion(id);$('closeQuestion').onclick=()=>$('questionDetail').replaceChildren();loadImages($('questionDetail'));
+ $('questionDetail').innerHTML='<div class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h3>'+esc(q.title)+'</h3><div class="row">'+(name(penalties,q.penalty_id)?.archived_at?'':'<button id="editQuestionDetail" type="button" class="light">Edit</button>')+'<button id="closeQuestion" type="button" class="light">Close</button></div></div><img class="diagram" data-media="'+esc(q.diagram_path)+'" alt="Play diagram"><div class="prompt">'+esc(q.prompt)+'</div><h3>Answer key</h3>'+topicsFor(q.answer_key).map(([k,l])=>'<p><b>'+esc(l)+':</b> '+esc(answerLabel(k,q.answer_key[k]))+'</p>').join('')+(!q.answer_key.decision?'<p class="small">Legacy scenario: penalty decision is not assessed. Edit this scenario to add the seventh topic.</p>':'')+'<div class="answer-feedback">'+esc(q.explanation)+'</div>'+(q.announcement?'<p><b>Announcement:</b> '+esc(q.announcement)+'</p>':'')+'</div>';
+ if($('editQuestionDetail'))$('editQuestionDetail').onclick=()=>editQuestion(id);$('closeQuestion').onclick=()=>$('questionDetail').replaceChildren();loadImages($('questionDetail'));
 }
 async function loadBase(token=generation){
  const [r,p,s,q]=await Promise.all([readAll('hff_referees','user_id'),readAll('hff_ref_penalties'),readAll('hff_ref_signals'),readAll('hff_ref_questions')]);
@@ -131,7 +155,7 @@ $('bankRuleset').onchange=()=>{
 $('questionForm').onsubmit=e=>{
  e.preventDefault();const edit=questionEdit;
  action('questionStatus',e.submitter,async()=>{
-   const family=name(penalties,$('qFamily').value);if(!family||family.ruleset!==bankRule)throw Error('Choose a penalty family in the selected ruleset.');
+   const family=name(penalties,$('qFamily').value);if(!family||family.archived_at||family.ruleset!==bankRule)throw Error('Choose a penalty family in the selected ruleset.');
    const families=bankFamilies();
    if(families.length<2)throw Error('Create at least two penalty families in this ruleset so penalty recognition has multiple choices.');
    const choices={penalty:families.map(p=>p.name)},keys={penalty:family.name};
@@ -158,7 +182,7 @@ async function loadAnalytics(token=generation){
 function currentWeek(){return model.weekStart()}
 function renderFilters(){
  const w=[...new Set([currentWeek(),...[...attempts,...tasks].map(a=>a.week_start)])].sort().reverse();
- for(const [id,items,first,v,l] of [['weekFilter',w,'All weeks',x=>x,x=>x],['personFilter',referees,'All referees',x=>x.user_id,x=>x.display_name],['penaltyFilter',penalties.filter(p=>p.ruleset===$('analyticsRuleset').value),'All penalties',x=>x.id,x=>x.name]])$(id).innerHTML=options(items,first,$(id).value,v,l);
+ for(const [id,items,first,v,l] of [['weekFilter',w,'All weeks',x=>x,x=>x],['personFilter',referees,'All referees',x=>x.user_id,x=>x.display_name],['penaltyFilter',penalties.filter(p=>p.ruleset===$('analyticsRuleset').value),'All penalties',x=>x.id,x=>x.name+(x.archived_at?' (deleted)':'')]])$(id).innerHTML=options(items,first,$(id).value,v,l);
 }
 function renderAnalytics(){
  const person=$('personFilter').value,week=$('weekFilter').value,penalty=$('penaltyFilter').value,type=$('attemptFilter').value,rule=$('analyticsRuleset').value;
