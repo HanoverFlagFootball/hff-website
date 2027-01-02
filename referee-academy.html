@@ -1,9 +1,10 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HFF Referee Academy</title><link rel="icon" href="favicon.png"><link rel="stylesheet" href="referee-academy.css?v=1"><script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script defer src="referee-common.js?v=1"></script><script defer src="referee-academy.js?v=1"></script></head><body>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HFF Referee Academy</title><link rel="icon" href="favicon.png"><link rel="stylesheet" href="referee-academy.css?v=1"><script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script defer src="referee-common.js?v=3"></script><script defer src="referee-academy.js?v=3"></script></head><body>
 <nav class="topnav"><a href="my-hff.html">HFF · My HFF</a><a href="index.html">Home</a></nav>
 <main class="wrap">
 <div id="gate" class="card login"><h1 style="font-size:1.5rem">Referee Academy</h1><p id="gateStatus" role="status">Checking your account…</p><a class="btn hidden" id="signIn" href="account.html">Sign in to My HFF</a><a class="btn light" href="my-hff.html">Back to My HFF</a></div>
 <section id="app" class="hidden">
 <header class="heading"><div><div class="eyebrow">HFF Referee Academy</div><h1 id="refName">Weekly training</h1><div class="small" id="weekLabel"></div></div><div class="row"><button class="light" id="reload">Refresh</button><button class="light" id="logout">Sign out</button></div></header>
+<div class="card"><label for="quizRuleset">Training ruleset</label><select id="quizRuleset"><option value="nfl_flag">NFL FLAG — House League</option><option value="ifaf">IFAF — Hanover Hustle</option></select><p class="small" style="margin:6px 0 0">Each ruleset has its own weekly assignments, review boxes and standing.</p></div>
 <div id="status" class="status" role="status" aria-live="polite"></div>
 <div class="grid3" id="stats"></div><div class="progress" aria-label="Weekly completion"><div id="progressBar" style="width:0%"></div></div>
 <div class="box-row" id="boxes"></div>
@@ -12,5 +13,5 @@
 <section class="card"><h2>Make the call</h2><form id="answerForm"><div id="topics"></div><button type="submit" id="submit">Submit answers</button></form><div id="feedback" class="hidden"></div><div id="answerStatus" class="status" role="status"></div></section></div>
 </section>
 <section id="empty" class="card hidden"><h2 id="emptyTitle">Weekly training</h2><p id="emptyText"></p></section>
-<div class="small">Your first-attempt answers determine accuracy. Retrying a missed penalty is required to complete the assignment. Weekly assignments reset Monday (Ontario time).</div>
+<div class="small">Your first-attempt answers determine accuracy. Retrying a missed penalty is required to complete the assignment. Weekly assignments reset Saturday at midnight (Ontario time). Complete your training by Friday night.</div>
 </section></main></body></html>
