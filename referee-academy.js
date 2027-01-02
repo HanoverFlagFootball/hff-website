@@ -40,18 +40,18 @@ $('answerForm').onsubmit=async e=>{
  e.preventDefault();if(!active||busy||!question)return;
  const q=question,token=epoch,submitted=Object.fromEntries(new FormData(e.currentTarget));if(topicsFor(q.choices).some(([k])=>!submitted[k])){notice('answerStatus','Complete every answer topic.',true);return}
  // Idempotent request ID is retained if the network response is lost.
- const encoded=JSON.stringify(submitted);if(!request||request.encoded!==encoded)request={id:crypto.randomUUID(),encoded};
+ const encoded=JSON.stringify([q.revision,submitted]);if(!request||request.encoded!==encoded)request={id:crypto.randomUUID(),encoded};
  busy=true;$('quizRuleset').disabled=true;$('submit').disabled=true;$('reload').disabled=true;notice('answerStatus','Checking answers…');
  try{
-   const d=await rpc('hff_ref_submit',{p_task_id:q.task_id,p_question_id:q.question_id,p_request_id:request.id,p_submitted:submitted});
+   const d=await rpc('hff_ref_submit',{p_task_id:q.task_id,p_question_id:q.question_id,p_request_id:request.id,p_submitted:submitted,p_revision:q.revision});
    if(!active||token!==epoch)return;
    showSummary(d.summary);$('answerForm').classList.add('hidden');
    $('feedback').classList.remove('hidden');
    const items=topicsFor(d.correct_answers).map(([k,label])=>'<div class="feedback-item"><div><b>'+esc(label)+'</b><div class="small">Correct: '+(k==='signal'?signalText(q,d.correct_answers[k]):esc(d.correct_answers[k]))+'</div></div><span class="badge '+(d.components[k]?'ok':'no')+'">'+(d.components[k]?'Correct':'Incorrect')+'</span></div>').join('');
    $('feedback').innerHTML='<h3 class="'+(d.correct?'good':'error')+'">'+(d.correct?'Correct — assignment completed':'Review your call and try another scenario')+'</h3>'+items+'<div class="answer-feedback">'+esc(d.explanation)+'</div>'+(d.announcement?'<div class="answer-feedback"><b>Referee announcement</b><br>'+esc(d.announcement)+'</div>':'')+'<button id="nextQuestion" type="button">'+(d.correct?'Continue':'Retry this penalty')+'</button>';
    $('nextQuestion').onclick=load;loadImages($('feedback'));notice('answerStatus','');question=null;request=null;
- }catch(err){if(token===epoch)notice('answerStatus',err.message+' You can retry the submission or refresh.',true)}
- finally{if(token===epoch){busy=false;$('quizRuleset').disabled=false;$('reload').disabled=false;$('submit').disabled=false}}
+ }catch(err){if(token===epoch){if(err.message.includes('scenario was updated')){question=null;request=null;notice('answerStatus',err.message,true)}else notice('answerStatus',err.message+' You can retry the submission or refresh.',true)}}
+ finally{if(token===epoch){busy=false;$('quizRuleset').disabled=false;$('reload').disabled=false;$('submit').disabled=!question}}
 };
 function clear(){$('quizRuleset').disabled=false;ruleset='nfl_flag';$('quizRuleset').value=ruleset;epoch++;active=false;currentUserId=null;busy=false;question=null;request=null;clearMedia();$('app').classList.add('hidden');$('workspace').classList.add('hidden');$('empty').classList.add('hidden');$('topics').replaceChildren();$('feedback').replaceChildren();$('diagram').removeAttribute('src');$('prompt').textContent='';$('stats').replaceChildren();$('boxes').replaceChildren();$('refName').textContent='Weekly training';$('gate').classList.remove('hidden')}
 async function boot(session){

@@ -2,6 +2,7 @@
 'use strict';
 const {sb,$,esc,topics,topicsFor,rulesets,rpc,readAll,loadImages,upload,notice,clearMedia}=window.HFFRef, model=window.HFFRefAnalytics;
 let generation=0,authorized=false,currentUserId=null,activeTab='refs',busy=false,referees=[],penalties=[],signals=[],questions=[],attempts=[],tasks=[],mastery=[],analyticsLoaded=false,page=0,onlyQuestion='',filtered=[],bankRule='nfl_flag';
+let penaltyEdit=null,signalEdit=null,questionEdit=null;
 const defaultOptions={action:['Blow whistle — stop play','Throw flag — play continues','No foul / play continues'],yards:['0 yards','5 yards','10 yards','15 yards','Half the distance'],spot:['Previous spot','Spot of foul','End of run','Succeeding spot','No enforcement'],down:['1st Down','2nd Down','3rd Down','4th Down','Change of Possession'],decision:['Proceed with enforcement','Confirm acceptance or declination','No option applicable']};
 const name=(rows,id,key='id')=>rows.find(r=>r[key]===id);
 const refName=id=>name(referees,id,'user_id')?.display_name||'Unknown referee';
@@ -10,12 +11,17 @@ const penaltyRule=id=>name(penalties,id)?.ruleset||'nfl_flag';
 const bankFamilies=()=>penalties.filter(p=>p.ruleset===bankRule);
 const questionName=id=>name(questions,id)?.title||'Unknown scenario';
 const signalName=id=>id==='no_signal'?'No signal':name(signals,id)?.name||'Signal';
+const attemptTitle=a=>a.scenario_title||questionName(a.question_id);
+const attemptSignal=(a,v)=>v==='no_signal'?'No signal':(a.signal_snapshot?.[v]?.name||signalName(v));
+const attemptAnswer=(a,k,v)=>k==='signal'?attemptSignal(a,v):v;
+function historicalAnswer(a,k,v){const label=esc(attemptAnswer(a,k,v));const path=k==='signal'&&a.signal_snapshot?.[v]?.image_path;return label+(path?'<br><img class="signal-thumb" data-media="'+esc(path)+'" alt="Historical signal illustration">':'')}
+
 const options=(rows,first,sel,val,lab)=>'<option value="">'+esc(first)+'</option>'+rows.map(x=>'<option value="'+esc(val(x))+'" '+(String(val(x))===String(sel)?'selected':'')+'>'+esc(lab(x))+'</option>').join('');
 const empty=(n,text)=>'<tr><td colspan="'+n+'" class="small">'+esc(text)+'</td></tr>';
 const percent=v=>v==null?'—':Number(v).toFixed(1).replace(/\.0$/,'')+'%';
 const resultClass=v=>v==null?'':v>=90?'high':v>=70?'mid':'low';
 function rowRate(t){return '<td class="rate '+resultClass(t.pct)+'">'+esc(percent(t.pct))+'<div class="small">'+t.right+'/'+t.total+'</div></td>'}
-function clear(){generation++;authorized=false;currentUserId=null;busy=false;referees=[];penalties=[];signals=[];questions=[];attempts=[];tasks=[];mastery=[];filtered=[];analyticsLoaded=false;page=0;onlyQuestion='';bankRule='nfl_flag';$('bankRuleset').disabled=false;$('bankRuleset').value=bankRule;$('analyticsRuleset').value='nfl_flag';clearMedia();$('app').classList.add('hidden');$('login').classList.remove('hidden');for(const id of ['refRows','penaltyList','signalList','signalOptions','questionRows','questionDetail','analyticsStats','topicRows','penaltyResults','matrixRows','performanceRows','standingRows','attemptRows','attemptDetail'])$(id).replaceChildren();for(const id of ['refForm','penaltyForm','signalForm','questionForm'])$(id).reset()}
+function clear(){generation++;authorized=false;currentUserId=null;busy=false;referees=[];penalties=[];signals=[];questions=[];attempts=[];tasks=[];mastery=[];filtered=[];analyticsLoaded=false;page=0;onlyQuestion='';bankRule='nfl_flag';$('bankRuleset').disabled=false;$('bankRuleset').value=bankRule;$('analyticsRuleset').value='nfl_flag';clearMedia();$('app').classList.add('hidden');$('login').classList.remove('hidden');for(const id of ['refRows','penaltyList','signalList','signalOptions','questionRows','questionDetail','analyticsStats','topicRows','penaltyResults','matrixRows','performanceRows','standingRows','attemptRows','attemptDetail'])$(id).replaceChildren(); $('refForm').reset();resetPenaltyEditor();resetSignalEditor();resetQuestionEditor()}
 function initEditors(){
  $('answerEditors').innerHTML=topics.filter(([k])=>k in defaultOptions).map(([k,label])=>'<div><label for="choices-'+k+'">'+esc(label)+' — one option per line</label><textarea id="choices-'+k+'" required '+(k==='decision'?'readonly':'')+'>'+esc(defaultOptions[k].join('\n'))+'</textarea><label for="correct-'+k+'">Correct '+esc(label.toLowerCase())+'</label><select id="correct-'+k+'" required></select></div>').join('');
  for(const k of Object.keys(defaultOptions)){
@@ -24,21 +30,63 @@ function initEditors(){
 }
 const lines=v=>[...new Set(String(v).split('\n').map(x=>x.trim()).filter(Boolean))];
 function correctOptions(k){const out=$('correct-'+k);out.innerHTML=options(lines($('choices-'+k).value),'Choose the correct answer',out.value,x=>x,x=>x)}
+
+function resetPenaltyEditor(){
+ penaltyEdit=null;$('penaltyForm').reset();$('penaltyFormHeading').textContent='Add penalty family';$('penaltySave').textContent='Add penalty family';$('penaltyCancel').classList.add('hidden');
+}
+function resetSignalEditor(){
+ signalEdit=null;$('signalForm').reset();$('signalFormHeading').textContent='Upload hand signal';$('signalSave').textContent='Upload signal';$('signalCancel').classList.add('hidden');$('signalImage').required=true;$('signalImageLabel').textContent='Signal image';$('signalPreview').replaceChildren();$('signalPreview').classList.add('hidden');
+}
+function resetQuestionEditor(){
+ questionEdit=null;$('questionForm').reset();$('qFamily').value='';$('questionFormHeading').textContent='Publish scenario';$('questionFormNote').textContent='Create several different scenarios for each penalty family. Edit published scenarios in place below; completed attempts retain their original answer keys and scores.';$('publish').textContent='Publish scenario';$('questionCancel').classList.add('hidden');$('qDiagram').required=true;$('qDiagramLabel').textContent='Play diagram / image';$('diagramPreview').replaceChildren();$('diagramPreview').classList.add('hidden');initEditors();$('signalOptions').querySelectorAll('input').forEach(el=>el.checked=false);renderSignalCorrect();
+}
+function questionDraft(){
+ return !!(questionEdit||['qTitle','qPrompt','qExplanation','qAnnouncement'].some(id=>$(id).value.trim())||$('qDiagram').files.length||$('qFamily').value||$('signalOptions').querySelectorAll('input:checked').length||Object.keys(defaultOptions).some(k=>$('correct-'+k).value||$('choices-'+k).value!==defaultOptions[k].join('\n')));
+}
+function goToEditor(id){$(id).scrollIntoView({block:'center',behavior:'smooth'});$(id).focus({preventScroll:true})}
+function editPenalty(id){
+ const p=name(penalties,id);if(!p||p.ruleset!==bankRule||!authorized||busy)return;
+ if((penaltyEdit||$('penaltyName').value.trim())&&!confirm('Discard the current penalty form and open this penalty?'))return;
+ resetPenaltyEditor();penaltyEdit={id:p.id,name:p.name};$('penaltyName').value=p.name;$('penaltyFormHeading').textContent='Edit penalty family';$('penaltySave').textContent='Save changes';$('penaltyCancel').classList.remove('hidden');notice('penaltyStatus','Renaming updates this family and its scenario choices; prior attempts keep their original answers.');goToEditor('penaltyName');
+}
+function editSignal(id){
+ const p=name(signals,id);if(!p||!authorized||busy)return;
+ if((signalEdit||$('signalName').value.trim()||$('signalImage').files.length)&&!confirm('Discard the current hand signal form and open this signal?'))return;
+ resetSignalEditor();signalEdit={id:p.id,name:p.name,image_path:p.image_path};$('signalName').value=p.name;$('signalFormHeading').textContent='Edit hand signal';$('signalSave').textContent='Save changes';$('signalCancel').classList.remove('hidden');$('signalImage').required=false;$('signalImageLabel').textContent='Replacement image (optional)';$('signalPreview').classList.remove('hidden');$('signalPreview').innerHTML='<img class="signal-thumb" data-media="'+esc(p.image_path)+'" alt="Current signal"> <span class="small">Current image — keep it by leaving the file field empty.</span>';loadImages($('signalPreview'));notice('signalStatus','Replacing this image updates every scenario that uses this signal, in both rulesets.');goToEditor('signalName');
+}
+function editQuestion(id){
+ const q=name(questions,id);if(!q||penaltyRule(q.penalty_id)!==bankRule||!authorized||busy)return;
+ if(questionDraft()&&!confirm('Discard the current scenario form and open this scenario?'))return;
+ resetQuestionEditor();questionEdit={id:q.id,revision:q.revision,diagram_path:q.diagram_path};
+ $('questionFormHeading').textContent='Edit scenario';$('questionFormNote').textContent='Editing revision '+q.revision+'. Save to keep the same scenario ID and '+(q.active?'active':'retired')+' status. Previous attempts and scores are preserved.';if(!q.answer_key?.decision)$('questionFormNote').textContent+=' This legacy scenario needs a penalty-decision answer before saving.';
+ $('publish').textContent='Save scenario changes';$('questionCancel').classList.remove('hidden');$('qDiagram').required=false;$('qDiagramLabel').textContent='Replacement play diagram (optional)';$('diagramPreview').classList.remove('hidden');$('diagramPreview').innerHTML='<img class="diagram" style="max-height:160px" data-media="'+esc(q.diagram_path)+'" alt="Current play diagram"><p class="small">Leave the file field empty to retain this diagram.</p>';loadImages($('diagramPreview'));
+ $('qFamily').value=q.penalty_id;$('qTitle').value=q.title;$('qPrompt').value=q.prompt;$('qExplanation').value=q.explanation;$('qAnnouncement').value=q.announcement||'';
+ for(const k of Object.keys(defaultOptions)){if(Array.isArray(q.choices?.[k]))$('choices-'+k).value=q.choices[k].join('\n');correctOptions(k);$('correct-'+k).value=q.answer_key?.[k]||''}
+ $('signalOptions').querySelectorAll('input').forEach(el=>el.checked=(q.choices?.signal||[]).includes(el.value));renderSignalCorrect();$('correctSignal').value=q.answer_key?.signal||'';
+ notice('questionStatus','');goToEditor('qTitle');
+}
+$('penaltyCancel').onclick=()=>{if(!busy){resetPenaltyEditor();notice('penaltyStatus','Edit cancelled.')}};
+$('signalCancel').onclick=()=>{if(!busy){resetSignalEditor();notice('signalStatus','Edit cancelled.')}};
+$('questionCancel').onclick=()=>{if(!busy){resetQuestionEditor();notice('questionStatus','Edit cancelled.')}};
+
 function renderRefs(){
  $('refRows').innerHTML=referees.length?referees.map(r=>'<tr><td><b>'+esc(r.display_name)+'</b></td><td>'+esc(r.email)+'</td><td><span class="badge '+(r.active?'ok':'no')+'">'+(r.active?'Active':'Inactive')+'</span></td><td><button class="light" type="button" data-ref="'+esc(r.user_id)+'">'+(r.active?'Deactivate':'Activate')+'</button></td></tr>').join(''):empty(4,'No referees assigned yet.');
  $('refRows').querySelectorAll('[data-ref]').forEach(b=>b.onclick=async()=>{const r=name(referees,b.dataset.ref,'user_id');if(!r||!authorized||busy)return;if(!confirm((r.active?'Deactivate':'Activate')+' referee access for '+r.display_name+'? Training history is retained.'))return;await action('refStatus',b,()=>rpc('hff_ref_admin_set_active',{p_user_id:r.user_id,p_active:!r.active}),'Referee access updated.')});
 }
 function renderBank(){
  const families=bankFamilies(),bankQuestions=questions.filter(q=>penaltyRule(q.penalty_id)===bankRule);
- $('penaltyList').innerHTML=families.length?'<ul>'+families.map(p=>'<li>'+esc(p.name)+' · '+questions.filter(q=>q.penalty_id===p.id&&q.active).length+' active scenarios</li>').join('')+'</ul>':'No penalty families yet.';
- $('signalList').innerHTML=signals.map(s=>'<div class="signal-card"><img class="signal-thumb" data-media="'+esc(s.image_path)+'" alt=""><span>'+esc(s.name)+'</span></div>').join('');
+ $('penaltyList').innerHTML=families.length?'<div style="margin-top:12px">'+families.map(p=>'<div class="row" style="justify-content:space-between;border-bottom:1px solid #e1e4eb;padding:7px 0"><span><b>'+esc(p.name)+'</b> · '+questions.filter(q=>q.penalty_id===p.id&&q.active).length+' active scenarios</span><button type="button" class="light" data-edit-penalty="'+esc(p.id)+'">Edit</button></div>').join('')+'</div>':'No penalty families yet.';
+ $('penaltyList').querySelectorAll('[data-edit-penalty]').forEach(b=>b.onclick=()=>editPenalty(b.dataset.editPenalty));
+ $('signalList').innerHTML=signals.length?signals.map(s=>'<div class="signal-card" style="flex-wrap:wrap"><img class="signal-thumb" data-media="'+esc(s.image_path)+'" alt=""><span style="overflow-wrap:anywhere;flex:1">'+esc(s.name)+'</span><button type="button" class="light" data-edit-signal="'+esc(s.id)+'">Edit</button></div>').join(''):'No hand signals uploaded yet.';
+ $('signalList').querySelectorAll('[data-edit-signal]').forEach(b=>b.onclick=()=>editSignal(b.dataset.editSignal));
  const oldFamily=$('qFamily').value;$('qFamily').innerHTML=options(families,'Choose penalty',oldFamily,p=>p.id,p=>p.name);
  const previous=new Set([...$('signalOptions').querySelectorAll('input:checked')].map(el=>el.value));
  $('signalOptions').innerHTML=[{id:'no_signal',name:'No signal',image_path:''},...signals].map(s=>'<label class="signal-card"><input type="checkbox" name="signalChoice" value="'+esc(s.id)+'" '+(previous.has(s.id)?'checked':'')+'>'+(s.image_path?'<img class="signal-thumb" data-media="'+esc(s.image_path)+'" alt="">':'')+esc(s.name)+'</label>').join('');
  $('signalOptions').querySelectorAll('input').forEach(el=>el.onchange=renderSignalCorrect);renderSignalCorrect();
  $('bankSummary').textContent=bankQuestions.filter(q=>q.active).length+' active scenarios · '+families.length+' penalty families · '+signals.length+' uploaded signals. Aim for several different scenarios per penalty.';
- $('questionRows').innerHTML=bankQuestions.length?bankQuestions.map(q=>'<tr><td>'+esc(penName(q.penalty_id))+'</td><td><button type="button" class="link-btn" data-question="'+esc(q.id)+'">'+esc(q.title)+'</button></td><td><span class="badge '+(q.active?'ok':'no')+'">'+(q.active?'Active':'Retired')+'</span></td><td>'+(q.active?'<button type="button" class="light" data-retire="'+esc(q.id)+'">Retire</button>':'—')+'</td></tr>').join(''):empty(4,'No scenarios published yet.');
+ $('questionRows').innerHTML=bankQuestions.length?bankQuestions.map(q=>'<tr><td>'+esc(penName(q.penalty_id))+'</td><td><button type="button" class="link-btn" data-question="'+esc(q.id)+'">'+esc(q.title)+'</button></td><td><span class="badge '+(q.active?'ok':'no')+'">'+(q.active?'Active':'Retired')+'</span></td><td>'+'<div class="row"><button type="button" class="light" data-edit-question="'+esc(q.id)+'">Edit</button>'+(q.active?'<button type="button" class="light" data-retire="'+esc(q.id)+'">Retire</button>':'')+'</div>'+'</td></tr>').join(''):empty(4,'No scenarios published yet.');
  $('questionRows').querySelectorAll('[data-question]').forEach(b=>b.onclick=()=>showQuestion(b.dataset.question));
+ $('questionRows').querySelectorAll('[data-edit-question]').forEach(b=>b.onclick=()=>editQuestion(b.dataset.editQuestion));
  $('questionRows').querySelectorAll('[data-retire]').forEach(b=>b.onclick=async()=>{if(!authorized||busy||!confirm('Retire this scenario? Its past attempt history is preserved.'))return;await action('questionStatus',b,()=>rpc('hff_ref_admin_retire_question',{p_question_id:b.dataset.retire}),'Scenario retired.')});
  loadImages($('bankPanel'));
 }
@@ -46,8 +94,8 @@ function renderSignalCorrect(){const current=$('correctSignal').value,ids=[...$(
 function answerLabel(k,v){return k==='signal'?signalName(v):v}
 function showQuestion(id){
  const q=name(questions,id);if(!q)return;
- $('questionDetail').innerHTML='<div class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h3>'+esc(q.title)+'</h3><button id="closeQuestion" class="light">Close</button></div><img class="diagram" data-media="'+esc(q.diagram_path)+'" alt="Play diagram"><div class="prompt">'+esc(q.prompt)+'</div><h3>Answer key</h3>'+topicsFor(q.answer_key).map(([k,l])=>'<p><b>'+esc(l)+':</b> '+esc(answerLabel(k,q.answer_key[k]))+'</p>').join('')+(!q.answer_key.decision?'<p class="small">Legacy scenario: penalty decision is not assessed. Publish a seven-topic replacement to add it.</p>':'')+'<div class="answer-feedback">'+esc(q.explanation)+'</div>'+(q.announcement?'<p><b>Announcement:</b> '+esc(q.announcement)+'</p>':'')+'</div>';
- $('closeQuestion').onclick=()=>$('questionDetail').replaceChildren();loadImages($('questionDetail'));
+ $('questionDetail').innerHTML='<div class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h3>'+esc(q.title)+'</h3><div class="row"><button id="editQuestionDetail" type="button" class="light">Edit</button><button id="closeQuestion" type="button" class="light">Close</button></div></div><img class="diagram" data-media="'+esc(q.diagram_path)+'" alt="Play diagram"><div class="prompt">'+esc(q.prompt)+'</div><h3>Answer key</h3>'+topicsFor(q.answer_key).map(([k,l])=>'<p><b>'+esc(l)+':</b> '+esc(answerLabel(k,q.answer_key[k]))+'</p>').join('')+(!q.answer_key.decision?'<p class="small">Legacy scenario: penalty decision is not assessed. Edit this scenario to add the seventh topic.</p>':'')+'<div class="answer-feedback">'+esc(q.explanation)+'</div>'+(q.announcement?'<p><b>Announcement:</b> '+esc(q.announcement)+'</p>':'')+'</div>';
+ $('editQuestionDetail').onclick=()=>editQuestion(id);$('closeQuestion').onclick=()=>$('questionDetail').replaceChildren();loadImages($('questionDetail'));
 }
 async function loadBase(token=generation){
  const [r,p,s,q]=await Promise.all([readAll('hff_referees','user_id'),readAll('hff_ref_penalties'),readAll('hff_ref_signals'),readAll('hff_ref_questions')]);
@@ -61,28 +109,41 @@ async function action(id,button,fn,done){
  finally{if(token===generation){busy=false;$('bankRuleset').disabled=false;if(button)button.disabled=false;$('refresh').disabled=false}}
 }
 $('refForm').onsubmit=e=>{e.preventDefault();action('refStatus',e.submitter,async()=>{await rpc('hff_ref_admin_set_referee',{p_email:$('refEmail').value.trim(),p_display_name:$('refName').value.trim(),p_active:true});$('refForm').reset()},'Referee access enabled.')};
-$('penaltyForm').onsubmit=e=>{e.preventDefault();action('penaltyStatus',e.submitter,async()=>{const v=$('penaltyName').value.trim();if(!v)throw Error('Enter a penalty name.');const {error}=await sb.from('hff_ref_penalties').insert({name:v,ruleset:bankRule});if(error)throw Error(error.message);$('penaltyForm').reset()},'Penalty family added.')};
-$('signalForm').onsubmit=e=>{e.preventDefault();action('signalStatus',e.submitter,async()=>{const v=$('signalName').value.trim();if(!v)throw Error('Enter an internal signal name.');const path=await upload($('signalImage').files[0],'signals');const {error}=await sb.from('hff_ref_signals').insert({name:v,image_path:path});if(error)throw Error(error.message);$('signalForm').reset()},'Signal uploaded.')};
+$('penaltyForm').onsubmit=e=>{
+ e.preventDefault();const edit=penaltyEdit,v=$('penaltyName').value.trim();
+ action('penaltyStatus',e.submitter,async()=>{if(!v)throw Error('Enter a penalty name.');
+ if(edit)await rpc('hff_ref_admin_rename_penalty',{p_penalty_id:edit.id,p_expected_name:edit.name,p_name:v});else{const {error}=await sb.from('hff_ref_penalties').insert({name:v,ruleset:bankRule});if(error)throw Error(error.message)}
+ resetPenaltyEditor();$('questionDetail').replaceChildren()},edit?'Penalty family updated, including its scenario choices.':'Penalty family added.')
+};
+$('signalForm').onsubmit=e=>{
+ e.preventDefault();const edit=signalEdit,v=$('signalName').value.trim(),file=$('signalImage').files[0];
+ action('signalStatus',e.submitter,async()=>{if(!v)throw Error('Enter an internal signal name.');
+ if(edit){const path=file?await upload(file,'signals'):edit.image_path;await rpc('hff_ref_admin_update_signal',{p_signal_id:edit.id,p_expected_name:edit.name,p_expected_image_path:edit.image_path,p_name:v,p_image_path:path})}
+ else{const path=await upload(file,'signals');const {error}=await sb.from('hff_ref_signals').insert({name:v,image_path:path});if(error)throw Error(error.message)}
+ resetSignalEditor();$('questionDetail').replaceChildren()},edit?'Hand signal updated for all linked scenarios.':'Signal uploaded.')
+};
 $('bankRuleset').onchange=()=>{
  if(!authorized||busy){$('bankRuleset').value=bankRule;return}
- const draft=['qTitle','qPrompt','qExplanation','qAnnouncement','penaltyName'].some(id=>$(id).value.trim())||$('qDiagram').files.length||$('qFamily').value||$('correctSignal').value||Object.keys(defaultOptions).some(k=>$('correct-'+k).value||$('choices-'+k).value!==defaultOptions[k].join('\n'));
- if(draft&&!confirm('Switch question bank rulesets? Unsaved scenario and penalty edits will be cleared.')){$('bankRuleset').value=bankRule;return}
- bankRule=$('bankRuleset').value;$('penaltyForm').reset();$('questionForm').reset();initEditors();$('questionDetail').replaceChildren();
- $('signalOptions').querySelectorAll('input').forEach(el=>el.checked=false);renderSignalCorrect();renderBank();
- notice('questionStatus','');notice('penaltyStatus','');
+ const draft=questionDraft()||penaltyEdit||$('penaltyName').value.trim();
+ if(draft&&!confirm('Switch question bank rulesets? Unsaved scenario and penalty edits will be cleared. The shared signal editor will remain.')){$('bankRuleset').value=bankRule;return}
+ bankRule=$('bankRuleset').value;resetPenaltyEditor();resetQuestionEditor();$('questionDetail').replaceChildren();renderBank();notice('questionStatus','');notice('penaltyStatus','');
 };
 $('questionForm').onsubmit=e=>{
- e.preventDefault();action('questionStatus',e.submitter,async()=>{
+ e.preventDefault();const edit=questionEdit;
+ action('questionStatus',e.submitter,async()=>{
    const family=name(penalties,$('qFamily').value);if(!family||family.ruleset!==bankRule)throw Error('Choose a penalty family in the selected ruleset.');
    const families=bankFamilies();
    if(families.length<2)throw Error('Create at least two penalty families in this ruleset so penalty recognition has multiple choices.');
    const choices={penalty:families.map(p=>p.name)},keys={penalty:family.name};
    for(const k of Object.keys(defaultOptions)){choices[k]=lines($('choices-'+k).value);keys[k]=$('correct-'+k).value;if(choices[k].length<2||!choices[k].includes(keys[k]))throw Error('Provide at least two choices and the correct '+k+' response.')}
    choices.signal=[...$('signalOptions').querySelectorAll('input:checked')].map(x=>x.value);keys.signal=$('correctSignal').value;if(choices.signal.length<2||!choices.signal.includes(keys.signal))throw Error('Select at least two hand signal choices and the correct signal.');
-   const diagram=await upload($('qDiagram').files[0],'diagrams');
-   await rpc('hff_ref_admin_publish_question',{p_penalty_id:family.id,p_title:$('qTitle').value.trim(),p_prompt:$('qPrompt').value.trim(),p_diagram_path:diagram,p_choices:choices,p_answer_key:keys,p_explanation:$('qExplanation').value.trim(),p_announcement:$('qAnnouncement').value.trim()});
-   $('questionForm').reset();initEditors();$('signalOptions').querySelectorAll('input').forEach(el=>el.checked=false);renderSignalCorrect();
- },'Scenario published. A new weekly assignment can include it.');
+   const file=$('qDiagram').files[0],args={p_penalty_id:family.id,p_title:$('qTitle').value.trim(),p_prompt:$('qPrompt').value.trim(),p_choices:choices,p_answer_key:keys,p_explanation:$('qExplanation').value.trim(),p_announcement:$('qAnnouncement').value.trim()};
+   args.p_diagram_path=file?await upload(file,'diagrams'):edit?.diagram_path||'';
+   if(!args.p_diagram_path)throw Error('Choose a play diagram.');
+   if(edit)await rpc('hff_ref_admin_update_question',{...args,p_question_id:edit.id,p_expected_revision:edit.revision});
+   else await rpc('hff_ref_admin_publish_question',args);
+   resetQuestionEditor();$('questionDetail').replaceChildren();
+ },edit?'Scenario updated. Existing assignments and prior scores are retained.':'Scenario published. A new weekly assignment can include it.');
 };
 async function loadAnalytics(token=generation){
  if(!authorized||busy)return;
@@ -125,18 +186,18 @@ function renderHistory(){
  const list=filtered.filter(a=>!onlyQuestion||a.question_id===onlyQuestion).sort((a,b)=>b.attempted_at.localeCompare(a.attempted_at));
  page=Math.max(0,Math.min(page,Math.max(0,Math.ceil(list.length/40)-1)));
  const slice=list.slice(page*40,page*40+40);$('pageInfo').textContent=list.length?(page*40+1)+'–'+Math.min((page+1)*40,list.length)+' of '+list.length+' attempts':'0 attempts';$('previous').disabled=page===0;$('next').disabled=(page+1)*40>=list.length;$('clearQuestionFilter').classList.toggle('hidden',!onlyQuestion);
- $('attemptRows').innerHTML=slice.length?slice.map(a=>'<tr><td>'+esc(new Date(a.attempted_at).toLocaleString('en-CA',{timeZone:'America/Toronto'}))+'</td><td>'+esc(refName(a.referee_id))+'</td><td>'+esc(questionName(a.question_id))+'</td><td>'+a.attempt_no+'</td><td><span class="badge '+(a.fully_correct?'ok':'no')+'">'+(a.fully_correct?'Correct':'Incorrect')+'</span> '+esc(percent(100*Number(a.score)))+'</td><td><button class="light" data-attempt="'+esc(a.id)+'">View</button></td></tr>').join(''):empty(6,'No attempts match these filters.');
+ $('attemptRows').innerHTML=slice.length?slice.map(a=>'<tr><td>'+esc(new Date(a.attempted_at).toLocaleString('en-CA',{timeZone:'America/Toronto'}))+'</td><td>'+esc(refName(a.referee_id))+'</td><td>'+esc(attemptTitle(a))+'</td><td>'+a.attempt_no+'</td><td><span class="badge '+(a.fully_correct?'ok':'no')+'">'+(a.fully_correct?'Correct':'Incorrect')+'</span> '+esc(percent(100*Number(a.score)))+'</td><td><button class="light" data-attempt="'+esc(a.id)+'">View</button></td></tr>').join(''):empty(6,'No attempts match these filters.');
  $('attemptDetail').replaceChildren();$('attemptRows').querySelectorAll('[data-attempt]').forEach(b=>b.onclick=()=>showAttempt(b.dataset.attempt));
 }
 function showAttempt(id){
  const a=name(attempts,id);if(!a)return;const q=name(questions,a.question_id);
- $('attemptDetail').innerHTML='<div class="card" style="margin-top:12px"><div class="row" style="justify-content:space-between"><h3>'+esc(refName(a.referee_id))+' · '+esc(questionName(a.question_id))+'</h3><button class="light" id="closeAttempt">Close</button></div><p>'+esc(q?.prompt)+'</p><div class="table-wrap"><table><thead><tr><th>Topic</th><th>Submitted</th><th>Correct answer</th><th>Result</th></tr></thead><tbody>'+topicsFor(a.correct_answers).map(([k,l])=>'<tr><td>'+esc(l)+'</td><td>'+esc(answerLabel(k,a.submitted[k]))+'</td><td>'+esc(answerLabel(k,a.correct_answers[k]))+'</td><td class="'+(a.components[k]?'good':'error')+'">'+(a.components[k]?'Correct':'Incorrect')+'</td></tr>').join('')+'</tbody></table></div><p class="small">Box '+a.starting_box+' → Box '+a.resulting_box+' · Attempt '+a.attempt_no+'</p><div class="answer-feedback">'+esc(a.explanation)+'</div></div>';
- $('closeAttempt').onclick=()=>$('attemptDetail').replaceChildren();
+ $('attemptDetail').innerHTML='<div class="card" style="margin-top:12px"><div class="row" style="justify-content:space-between"><h3>'+esc(refName(a.referee_id))+' · '+esc(attemptTitle(a))+'</h3><button class="light" id="closeAttempt">Close</button></div><p class="small">Scenario revision '+esc(a.question_revision??'—')+'</p>'+(a.scenario_diagram_path?'<img class="diagram" style="max-height:250px" data-media="'+esc(a.scenario_diagram_path)+'" alt="Diagram at time of attempt">':'')+'<p>'+esc(a.scenario_prompt??q?.prompt)+'</p><div class="table-wrap"><table><thead><tr><th>Topic</th><th>Submitted</th><th>Correct answer</th><th>Result</th></tr></thead><tbody>'+topicsFor(a.correct_answers).map(([k,l])=>'<tr><td>'+esc(l)+'</td><td>'+historicalAnswer(a,k,a.submitted[k])+'</td><td>'+historicalAnswer(a,k,a.correct_answers[k])+'</td><td class="'+(a.components[k]?'good':'error')+'">'+(a.components[k]?'Correct':'Incorrect')+'</td></tr>').join('')+'</tbody></table></div><p class="small">Box '+a.starting_box+' → Box '+a.resulting_box+' · Attempt '+a.attempt_no+'</p><div class="answer-feedback">'+esc(a.explanation)+'</div></div>';
+ $('closeAttempt').onclick=()=>$('attemptDetail').replaceChildren();loadImages($('attemptDetail'));
 }
 function exportCSV(){
  const safe=v=>{let s=String(v??'');if(/^[=+\-@\r\n\t]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
- const headers=['Ruleset','Week','Date/time','Referee','Penalty','Scenario','Attempt','Fully Correct','Score',...topics.flatMap(([,l])=>[l+' submitted',l+' correct answer',l+' correct'])];
- const rows=filtered.filter(a=>!onlyQuestion||a.question_id===onlyQuestion).map(a=>[rulesets[penaltyRule(a.penalty_id)],a.week_start,a.attempted_at,refName(a.referee_id),penName(a.penalty_id),questionName(a.question_id),a.attempt_no,a.fully_correct,Number(a.score),...topics.flatMap(([k])=>[answerLabel(k,a.submitted[k]),answerLabel(k,a.correct_answers[k]),a.components[k]])]);
+ const headers=['Ruleset','Week','Date/time','Referee','Penalty','Scenario','Scenario revision','Attempt','Fully Correct','Score',...topics.flatMap(([,l])=>[l+' submitted',l+' correct answer',l+' correct'])];
+ const rows=filtered.filter(a=>!onlyQuestion||a.question_id===onlyQuestion).map(a=>[rulesets[penaltyRule(a.penalty_id)],a.week_start,a.attempted_at,refName(a.referee_id),a.correct_answers?.penalty||penName(a.penalty_id),attemptTitle(a),a.question_revision,a.attempt_no,a.fully_correct,Number(a.score),...topics.flatMap(([k])=>[attemptAnswer(a,k,a.submitted[k]),attemptAnswer(a,k,a.correct_answers[k]),a.components[k]])]);
  const blob=new Blob([[headers,...rows].map(r=>r.map(safe).join(',')).join('\n')],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='HFF-referee-attempts.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function selectTab(tab){activeTab=tab;for(const [key,btn,panel] of [['refs','tabRefs','refsPanel'],['bank','tabBank','bankPanel'],['analytics','tabAnalytics','analyticsPanel']]){$(btn).setAttribute('aria-selected',String(tab===key));$(panel).classList.toggle('hidden',tab!==key)}if(tab==='analytics'&&!analyticsLoaded)loadAnalytics()}
