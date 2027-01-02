@@ -5,7 +5,7 @@
   const groups = [
     ['Website', [['homepage-admin.html','Edit HFF Website'],['rep-admin.html','Edit Hustle Website'],['hustle-team-admin.html','Hustle Team Pages'],['seasonal-controls-admin.html','Seasonal Controls']]],
     ['Data & Reports', [['analytics-admin.html','Analytics'],['financials-admin.html','Financials'],['account-management.html','Account Management']]],
-    ['League Operations', [['registrations_database.html','Registrations'],['players-admin.html','Players'],['registrations_database.html?view=teams','Team Builder'],['teams-admin.html','Teams'],['schedule-admin.html','Schedule Admin']]],
+    ['League Operations', [['registrations_database.html','Registrations'],['players-admin.html','Players'],['registrations_database.html?view=teams','Team Builder'],['teams-admin.html','Teams'],['referee-admin.html','Referees'],['schedule-admin.html','Schedule Admin']]],
     ['Shop & Inventory', [['adminaccess.html','Shop Orders'],['shop-products-admin.html','Shop Products'],['inventory-admin.html','Inventory']]]
   ];
   const style=document.createElement('style');
